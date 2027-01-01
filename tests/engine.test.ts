@@ -7,6 +7,7 @@ import {
   strokeToVariableOutlineSvgPath
 } from '../src/engine/strokes.ts';
 import {
+  computeFitCamera,
   findNearestAnchor,
   getElementBounds,
   hitTestElement,
@@ -16,8 +17,10 @@ import {
   snapPointToRuler,
   syncAttachedConnectors,
   translateElement,
+  worldToScreen,
   zoomAtPoint
 } from '../src/engine/geometry.ts';
+import { adaptColorForTheme, resolveFormulaThemeStyle } from '../src/engine/colors.ts';
 import { HistoryStack } from '../src/engine/history.ts';
 import {
   deserializeLesson,
@@ -322,5 +325,46 @@ describe('SVG Export & Multi-Slide Lesson Serialization', () => {
     const movedConn = moved[1] as ConnectorElement;
     expect(movedConn.startAnchor).toEqual({ elementId: 'b1', side: 'right' });
     expect(movedConn.x1).toBe(115);
+  });
+
+  it('centers and fits slide bounds cleanly inside the visible viewport', () => {
+    const cam = computeFitCamera({ x: 40, y: 20, w: 940, h: 450 }, 960, 600);
+    const tl = worldToScreen(40, 20, cam);
+    const br = worldToScreen(980, 470, cam);
+
+    expect(tl.x).toBeGreaterThanOrEqual(24);
+    expect(tl.y).toBeGreaterThanOrEqual(24);
+    expect(br.x).toBeLessThanOrEqual(960 - 24);
+    expect(br.y).toBeLessThanOrEqual(600 - 24);
+    expect(tl.x).toBeCloseTo(960 - br.x, 4);
+    expect(tl.y).toBeCloseTo(600 - br.y, 4);
+  });
+
+  it('adapts bright chalkboard colors and dark formula cards for high contrast in Classroom theme', () => {
+    expect(adaptColorForTheme('#f8fafc', 'classroom')).toBe('#0f172a');
+    expect(adaptColorForTheme('#5eead4', 'classroom')).toBe('#0f766e');
+    expect(adaptColorForTheme('#fde047', 'classroom')).toBe('#a16207');
+    expect(adaptColorForTheme('#0f172a', 'chalkboard')).toBe('#f8fafc');
+    expect(adaptColorForTheme('#fbbf24', 'classroom', 'highlighter')).toBe('#fbbf24');
+
+    const darkCard = resolveFormulaThemeStyle(
+      {
+        id: 'f1',
+        type: 'formula',
+        x: 0,
+        y: 0,
+        w: 300,
+        h: 90,
+        source: 'x^2',
+        fontSize: 22,
+        color: '#5eead4',
+        bgColor: 'rgba(18, 34, 30, 0.92)',
+        borderColor: 'rgba(94, 234, 212, 0.45)',
+        createdAt: 1
+      },
+      'classroom'
+    );
+    expect(darkCard.color).toBe('#0f766e');
+    expect(darkCard.bgColor).toMatch(/^rgba\(2\d\d,\s*2\d\d,\s*2\d\d/);
   });
 });

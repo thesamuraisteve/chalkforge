@@ -27,6 +27,7 @@ import { catmullRomSpline, computeStrokeWidths } from './strokes.ts';
 import { compileExpression, findIntersections, sampleFunction } from '../math/parser.ts';
 import { renderFormulaToCanvas } from '../math/formula.ts';
 import { niceStep } from './exporter.ts';
+import { adaptColorForTheme, resolveFormulaThemeStyle } from './colors.ts';
 
 export interface RenderOptions {
   width: number;
@@ -75,12 +76,12 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: RenderOptions):
       }
       continue;
     }
-    drawElement(ctx, el, palette, camera.zoom);
+    drawElement(ctx, el, palette, theme, camera.zoom);
   }
 
   // 4. Draft element being drawn
   if (opts.draftElement) {
-    drawElement(ctx, opts.draftElement, palette, camera.zoom);
+    drawElement(ctx, opts.draftElement, palette, theme, camera.zoom);
   }
 
   // 5. Smart anchor hints when drawing connectors
@@ -274,35 +275,38 @@ export function drawElement(
   ctx: CanvasRenderingContext2D,
   el: BoardElement,
   palette: ThemePalette,
+  theme: ThemeMode,
   zoom: number
 ): void {
   switch (el.type) {
     case 'stroke':
-      drawStroke(ctx, el);
+      drawStroke(ctx, el, theme);
       return;
     case 'shape':
-      drawShape(ctx, el);
+      drawShape(ctx, el, theme);
       return;
     case 'connector':
-      drawConnector(ctx, el);
+      drawConnector(ctx, el, theme);
       return;
     case 'text':
-      drawText(ctx, el);
+      drawText(ctx, el, theme);
       return;
     case 'sticky':
       drawSticky(ctx, el);
       return;
     case 'graph':
-      drawGraphWidget(ctx, el, palette, zoom);
+      drawGraphWidget(ctx, el, palette, theme, zoom);
       return;
     case 'formula':
-      drawFormulaCard(ctx, el);
+      drawFormulaCard(ctx, el, theme);
       return;
   }
 }
 
-function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
+function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement, theme: ThemeMode): void {
   if (el.points.length === 0) return;
+
+  const inkColor = adaptColorForTheme(el.color, theme, el.tool === 'highlighter' ? 'highlighter' : 'ink');
 
   ctx.save();
   ctx.globalAlpha = el.opacity;
@@ -310,7 +314,7 @@ function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
   const smoothed = catmullRomSpline(el.points, 3);
 
   if (el.tool === 'highlighter' || smoothed.length <= 2) {
-    ctx.strokeStyle = el.color;
+    ctx.strokeStyle = inkColor;
     ctx.lineWidth = el.width;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -362,7 +366,7 @@ function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
     rightSide.push({ x: cur.x - nx * hw, y: cur.y - ny * hw });
   }
 
-  ctx.fillStyle = el.color;
+  ctx.fillStyle = inkColor;
   ctx.beginPath();
   ctx.moveTo(leftSide[0]!.x, leftSide[0]!.y);
   for (let i = 1; i < leftSide.length; i++) {
@@ -385,14 +389,15 @@ function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
   ctx.restore();
 }
 
-function drawShape(ctx: CanvasRenderingContext2D, el: ShapeElement): void {
+function drawShape(ctx: CanvasRenderingContext2D, el: ShapeElement, theme: ThemeMode): void {
   const x = el.w >= 0 ? el.x : el.x + el.w;
   const y = el.h >= 0 ? el.y : el.y + el.h;
   const w = Math.abs(el.w);
   const h = Math.abs(el.h);
+  const strokeCol = adaptColorForTheme(el.strokeColor, theme);
 
   ctx.save();
-  ctx.strokeStyle = el.strokeColor;
+  ctx.strokeStyle = strokeCol;
   ctx.lineWidth = el.strokeWidth;
   ctx.fillStyle = el.fillColor === 'transparent' ? 'rgba(0,0,0,0)' : el.fillColor;
   ctx.lineJoin = 'round';
@@ -417,7 +422,7 @@ function drawShape(ctx: CanvasRenderingContext2D, el: ShapeElement): void {
   ctx.stroke();
 
   if (el.label.trim()) {
-    ctx.fillStyle = el.strokeColor;
+    ctx.fillStyle = strokeCol;
     ctx.font = `500 ${el.fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -427,10 +432,11 @@ function drawShape(ctx: CanvasRenderingContext2D, el: ShapeElement): void {
   ctx.restore();
 }
 
-function drawConnector(ctx: CanvasRenderingContext2D, el: ConnectorElement): void {
+function drawConnector(ctx: CanvasRenderingContext2D, el: ConnectorElement, theme: ThemeMode): void {
+  const strokeCol = adaptColorForTheme(el.strokeColor, theme);
   ctx.save();
-  ctx.strokeStyle = el.strokeColor;
-  ctx.fillStyle = el.strokeColor;
+  ctx.strokeStyle = strokeCol;
+  ctx.fillStyle = strokeCol;
   ctx.lineWidth = el.strokeWidth;
   ctx.lineCap = 'round';
 
@@ -463,9 +469,9 @@ function drawConnector(ctx: CanvasRenderingContext2D, el: ConnectorElement): voi
   ctx.restore();
 }
 
-function drawText(ctx: CanvasRenderingContext2D, el: TextElement): void {
+function drawText(ctx: CanvasRenderingContext2D, el: TextElement, theme: ThemeMode): void {
   ctx.save();
-  ctx.fillStyle = el.color;
+  ctx.fillStyle = adaptColorForTheme(el.color, theme);
   ctx.font = `600 ${el.fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
@@ -543,14 +549,20 @@ function drawSticky(ctx: CanvasRenderingContext2D, el: StickyElement): void {
   ctx.restore();
 }
 
-function drawFormulaCard(ctx: CanvasRenderingContext2D, el: FormulaElement): void {
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.2)';
-  ctx.shadowBlur = 12;
-  ctx.shadowOffsetY = 4;
+function drawFormulaCard(
+  ctx: CanvasRenderingContext2D,
+  el: FormulaElement,
+  theme: ThemeMode
+): void {
+  const style = resolveFormulaThemeStyle(el, theme);
 
-  ctx.fillStyle = el.bgColor;
-  ctx.strokeStyle = el.borderColor;
+  ctx.save();
+  ctx.shadowColor = theme === 'chalkboard' ? 'rgba(0, 0, 0, 0.22)' : 'rgba(15, 23, 42, 0.08)';
+  ctx.shadowBlur = theme === 'chalkboard' ? 12 : 10;
+  ctx.shadowOffsetY = 3;
+
+  ctx.fillStyle = style.bgColor;
+  ctx.strokeStyle = style.borderColor;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.roundRect(el.x, el.y, el.w, el.h, 12);
@@ -558,8 +570,8 @@ function drawFormulaCard(ctx: CanvasRenderingContext2D, el: FormulaElement): voi
   ctx.shadowColor = 'transparent';
   ctx.stroke();
 
-  // Small "f(x)" badge in corner
-  ctx.fillStyle = el.borderColor;
+  // Small "MATH" badge in corner
+  ctx.fillStyle = style.badgeColor;
   ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
@@ -569,12 +581,12 @@ function drawFormulaCard(ctx: CanvasRenderingContext2D, el: FormulaElement): voi
   ctx.roundRect(el.x + 6, el.y + 6, Math.max(10, el.w - 12), Math.max(10, el.h - 12), 8);
   ctx.clip();
 
-  renderFormulaToCanvas(ctx, el.source, el.x + el.w / 2, el.y + el.h / 2 + 2, el.fontSize, el.color);
+  renderFormulaToCanvas(ctx, el.source, el.x + el.w / 2, el.y + el.h / 2 + 2, el.fontSize, style.color);
   ctx.restore();
 }
 
 export function getGraphPlotArea(el: GraphElement): Bounds {
-  const headerH = 34;
+  const headerH = 36;
   const pad = 12;
   return {
     x: el.x + pad,
@@ -588,12 +600,13 @@ function drawGraphWidget(
   ctx: CanvasRenderingContext2D,
   el: GraphElement,
   palette: ThemePalette,
+  theme: ThemeMode,
   zoom: number
 ): void {
   ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
-  ctx.shadowBlur = 16;
-  ctx.shadowOffsetY = 5;
+  ctx.shadowColor = theme === 'chalkboard' ? 'rgba(0, 0, 0, 0.25)' : 'rgba(15, 23, 42, 0.1)';
+  ctx.shadowBlur = theme === 'chalkboard' ? 16 : 14;
+  ctx.shadowOffsetY = 4;
 
   ctx.fillStyle = palette.graphBg;
   ctx.strokeStyle = palette.surfaceBorder;
@@ -678,14 +691,25 @@ function drawGraphWidget(
   for (let x = Math.ceil(el.xMin / xStep) * xStep; x <= el.xMax; x += xStep) {
     if (Math.abs(x) < xStep * 0.05) continue;
     const sx = mapX(x);
-    ctx.fillText(formatTick(x), sx, Math.min(area.y + area.h - 13, axisY + 4));
+    if (sx < area.x + 12 || sx > area.x + area.w - 12) continue;
+    const labelY = Math.min(area.y + area.h - 14, Math.max(area.y + 4, axisY + 4));
+    ctx.fillText(formatTick(x), sx, labelY);
   }
   ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
   for (let y = Math.ceil(el.yMin / yStep) * yStep; y <= el.yMax; y += yStep) {
     if (Math.abs(y) < yStep * 0.05) continue;
     const sy = mapY(y);
-    ctx.fillText(formatTick(y), Math.max(area.x + 26, axisX - 4), sy);
+    const labelX = Math.max(area.x + 28, axisX - 5);
+    if (sy - area.y < 10) {
+      ctx.textBaseline = 'top';
+      ctx.fillText(formatTick(y), labelX, area.y + 4);
+    } else if (area.y + area.h - sy < 10) {
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(formatTick(y), labelX, area.y + area.h - 4);
+    } else {
+      ctx.textBaseline = 'middle';
+      ctx.fillText(formatTick(y), labelX, sy);
+    }
   }
 
   // Compile & plot curves
@@ -700,14 +724,15 @@ function drawGraphWidget(
     if (!fnItem.visible || !fnItem.expression.trim()) continue;
     const compiled = compileExpression(fnItem.expression);
     if (!compiled.ok) continue;
+    const curveColor = adaptColorForTheme(fnItem.color, theme);
     compiledList.push({
-      color: fnItem.color,
+      color: curveColor,
       label: fnItem.label || fnItem.expression,
       fn: compiled.fn
     });
 
     const segments = sampleFunction(compiled.fn, el.xMin, el.xMax, samples, el.yMax - el.yMin);
-    ctx.strokeStyle = fnItem.color;
+    ctx.strokeStyle = curveColor;
     ctx.lineWidth = 2.3;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -776,10 +801,16 @@ function drawGraphWidget(
       ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
       const tw = ctx.measureText(txt).width + 12;
       const bx = ix + 8 + tw > area.x + area.w ? ix - tw - 8 : ix + 8;
-      ctx.fillStyle = 'rgba(10, 15, 20, 0.82)';
+      ctx.fillStyle =
+        theme === 'chalkboard' ? 'rgba(10, 15, 20, 0.84)' : 'rgba(255, 255, 255, 0.94)';
       ctx.beginPath();
       ctx.roundRect(bx, badgeY, tw, 17, 4);
       ctx.fill();
+      if (theme === 'classroom') {
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
       ctx.fillStyle = item.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -808,7 +839,7 @@ function drawGraphWidget(
     const text = fnItem.expression;
     const itemW = ctx.measureText(text).width + 24;
     if (lx + itemW > el.x + el.w - 10) break;
-    ctx.fillStyle = fnItem.color;
+    ctx.fillStyle = adaptColorForTheme(fnItem.color, theme);
     ctx.beginPath();
     ctx.arc(lx + 4, ly, 4, 0, Math.PI * 2);
     ctx.fill();
