@@ -22,6 +22,7 @@ import {
 } from '../types.ts';
 import {
   boundsIntersect,
+  computeFitCamera,
   findNearestAnchor,
   getElementBounds,
   getSelectionBounds,
@@ -36,6 +37,7 @@ import {
   zoomAtPoint,
   type AnchorPoint
 } from '../engine/geometry.ts';
+import { adaptColorForTheme } from '../engine/colors.ts';
 import { filterPoints } from '../engine/strokes.ts';
 import { HistoryStack } from '../engine/history.ts';
 import { getGraphPlotArea, renderBoard } from '../engine/renderer.ts';
@@ -213,10 +215,11 @@ export class ChalkForgeApp {
   private playbackSpeedMs = 650;
 
   // UI Refs
+  private stageEl!: HTMLElement;
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
-  private inspectorEl!: HTMLDivElement;
-  private toolbarEl!: HTMLDivElement;
+  private inspectorEl!: HTMLElement;
+  private toolbarEl!: HTMLElement;
   private slidesBarEl!: HTMLDivElement;
   private playbackBarEl!: HTMLDivElement;
   private zoomLabelEl!: HTMLSpanElement;
@@ -232,10 +235,11 @@ export class ChalkForgeApp {
   private shortcutsModalEl: HTMLDivElement | null = null;
   private inlineEditor: HTMLTextAreaElement | null = null;
   private editingElementId: string | null = null;
+  private stageResizeObserver: ResizeObserver | null = null;
 
   private dpr = 1;
-  private width = 1280;
-  private height = 720;
+  private width = 960;
+  private height = 600;
   private rafId = 0;
   private dirty = true;
   private saveTimeout: number | null = null;
@@ -268,6 +272,7 @@ export class ChalkForgeApp {
     document.documentElement.dataset.theme = this.doc.theme;
     this.buildShell();
     this.resizeCanvas();
+    this.fitSlideToViewport();
     this.bindEvents();
     this.syncAllUi();
     this.startLoop();
@@ -276,22 +281,12 @@ export class ChalkForgeApp {
   private buildShell(): void {
     this.root.innerHTML = '';
 
-    // Main canvas
-    this.canvas = document.createElement('canvas');
-    this.canvas.className = 'cf-canvas';
-    this.canvas.dataset.cursor = 'default';
-    this.root.appendChild(this.canvas);
-
-    const ctx = this.canvas.getContext('2d');
-    if (!ctx) throw new Error('2D Canvas context unavailable');
-    this.ctx = ctx;
-
-    // Top bar
-    const topbar = document.createElement('div');
+    // 1. Top studio header bar
+    const topbar = document.createElement('header');
     topbar.className = 'cf-topbar';
 
     const leftGroup = document.createElement('div');
-    leftGroup.className = 'cf-topbar-group cf-panel';
+    leftGroup.className = 'cf-topbar-group cf-topbar-left';
 
     const brand = document.createElement('div');
     brand.className = 'cf-brand';
@@ -314,8 +309,7 @@ export class ChalkForgeApp {
     leftGroup.appendChild(this.makeSep());
 
     this.bgSelectEl = document.createElement('select');
-    this.bgSelectEl.className = 'cf-select';
-    this.bgSelectEl.style.width = 'auto';
+    this.bgSelectEl.className = 'cf-select cf-bg-select';
     this.bgSelectEl.title = 'Board Background Pattern';
     const bgOpts: [BackgroundPattern, string][] = [
       ['dots', 'Dot Grid'],
@@ -344,24 +338,20 @@ export class ChalkForgeApp {
 
     // Right group: STEM Geometry tools + Sample Lesson + Export + Help
     const rightGroup = document.createElement('div');
-    rightGroup.className = 'cf-topbar-group cf-panel';
+    rightGroup.className = 'cf-topbar-group cf-topbar-right';
 
-    this.rulerBtn = this.makeButton('📏 Ruler', 'Toggle Interactive Ruler', () => {
+    this.rulerBtn = this.makeButton('📏 Ruler', 'Toggle Interactive Ruler (1)', () => {
       this.geometry.ruler.visible = !this.geometry.ruler.visible;
       if (this.geometry.ruler.visible) {
-        const center = screenToWorld(this.width / 2, this.height / 2, this.activeSlide.camera);
-        this.geometry.ruler.x = center.x - this.geometry.ruler.length / 2;
-        this.geometry.ruler.y = center.y;
+        this.spawnRulerInClearArea();
       }
       this.syncTopControls();
       this.markDirty();
     });
-    this.protractorBtn = this.makeButton('📐 Protractor', 'Toggle Interactive Protractor', () => {
+    this.protractorBtn = this.makeButton('📐 Protractor', 'Toggle Interactive Protractor (2)', () => {
       this.geometry.protractor.visible = !this.geometry.protractor.visible;
       if (this.geometry.protractor.visible) {
-        const center = screenToWorld(this.width / 2, this.height / 2, this.activeSlide.camera);
-        this.geometry.protractor.x = center.x;
-        this.geometry.protractor.y = center.y + 40;
+        this.spawnProtractorInClearArea();
       }
       this.syncTopControls();
       this.markDirty();
@@ -386,7 +376,7 @@ export class ChalkForgeApp {
     exportWrap.appendChild(exportTrigger);
 
     this.exportMenuEl = document.createElement('div');
-    this.exportMenuEl.className = 'cf-dropdown-menu cf-panel';
+    this.exportMenuEl.className = 'cf-dropdown-menu';
     this.exportMenuEl.style.display = 'none';
     this.exportMenuEl.appendChild(
       this.makeButton('🖼 Export Slide PNG (2x)', '', () => {
@@ -412,12 +402,15 @@ export class ChalkForgeApp {
         this.importJson();
       })
     );
-    this.exportMenuEl.appendChild(
-      this.makeButton('🗑 Clear Current Slide', '', () => {
-        this.exportMenuEl.style.display = 'none';
-        this.clearCurrentSlide();
-      })
-    );
+    const menuDiv = document.createElement('div');
+    menuDiv.className = 'cf-dropdown-divider';
+    this.exportMenuEl.appendChild(menuDiv);
+    const clearSlideBtn = this.makeButton('🗑 Clear Current Slide', '', () => {
+      this.exportMenuEl.style.display = 'none';
+      this.clearCurrentSlide();
+    });
+    clearSlideBtn.classList.add('cf-btn-danger');
+    this.exportMenuEl.appendChild(clearSlideBtn);
     exportWrap.appendChild(this.exportMenuEl);
     rightGroup.appendChild(exportWrap);
 
@@ -428,29 +421,51 @@ export class ChalkForgeApp {
     topbar.appendChild(rightGroup);
     this.root.appendChild(topbar);
 
-    // Left Toolbar
-    this.toolbarEl = document.createElement('div');
-    this.toolbarEl.className = 'cf-toolbar cf-panel';
+    // 2. Left Docked Tool Rail
+    this.toolbarEl = document.createElement('aside');
+    this.toolbarEl.className = 'cf-toolbar';
     this.renderToolbar();
     this.root.appendChild(this.toolbarEl);
 
-    // Right Floating Property Inspector
-    this.inspectorEl = document.createElement('div');
-    this.inspectorEl.className = 'cf-inspector cf-panel';
+    // 3. Dedicated Bounded Canvas Stage (contains canvas, inline editor, and bottom-center toast)
+    this.stageEl = document.createElement('main');
+    this.stageEl.className = 'cf-stage';
+
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'cf-canvas';
+    this.canvas.dataset.cursor = 'default';
+    this.stageEl.appendChild(this.canvas);
+
+    this.toastEl = document.createElement('div');
+    this.toastEl.className = 'cf-toast';
+    this.stageEl.appendChild(this.toastEl);
+
+    this.root.appendChild(this.stageEl);
+
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) throw new Error('2D Canvas context unavailable');
+    this.ctx = ctx;
+
+    // 4. Right Docked Property Inspector
+    this.inspectorEl = document.createElement('aside');
+    this.inspectorEl.className = 'cf-inspector';
     this.root.appendChild(this.inspectorEl);
 
-    // Bottom Bar (Slides + Playback + Zoom)
-    const bottombar = document.createElement('div');
+    // 5. Bottom Docked Bar (Slides + Playback + Zoom)
+    const bottombar = document.createElement('footer');
     bottombar.className = 'cf-bottombar';
 
     this.slidesBarEl = document.createElement('div');
-    this.slidesBarEl.className = 'cf-slides-bar cf-panel';
+    this.slidesBarEl.className = 'cf-slides-bar';
+
+    const bottomRight = document.createElement('div');
+    bottomRight.className = 'cf-bottom-right';
 
     this.playbackBarEl = document.createElement('div');
-    this.playbackBarEl.className = 'cf-playback-bar cf-panel';
+    this.playbackBarEl.className = 'cf-playback-bar';
 
     const zoomBar = document.createElement('div');
-    zoomBar.className = 'cf-zoom-bar cf-panel';
+    zoomBar.className = 'cf-zoom-bar';
     zoomBar.appendChild(this.makeButton('−', 'Zoom Out (-)', () => this.stepZoom(1 / 1.18)));
     this.zoomLabelEl = document.createElement('span');
     this.zoomLabelEl.style.minWidth = '46px';
@@ -462,17 +477,35 @@ export class ChalkForgeApp {
     this.zoomLabelEl.addEventListener('click', () => this.resetView());
     zoomBar.appendChild(this.zoomLabelEl);
     zoomBar.appendChild(this.makeButton('+', 'Zoom In (+)', () => this.stepZoom(1.18)));
-    zoomBar.appendChild(this.makeButton('Fit', 'Fit All Elements (0)', () => this.fitToContent()));
+    zoomBar.appendChild(this.makeButton('Fit', 'Fit All Elements (0)', () => this.fitSlideToViewport()));
+
+    bottomRight.appendChild(this.playbackBarEl);
+    bottomRight.appendChild(zoomBar);
 
     bottombar.appendChild(this.slidesBarEl);
-    bottombar.appendChild(this.playbackBarEl);
-    bottombar.appendChild(zoomBar);
+    bottombar.appendChild(bottomRight);
     this.root.appendChild(bottombar);
+  }
 
-    // Toast
-    this.toastEl = document.createElement('div');
-    this.toastEl.className = 'cf-toast cf-panel';
-    this.root.appendChild(this.toastEl);
+  private spawnRulerInClearArea(): void {
+    const cam = this.activeSlide.camera;
+    const desiredScreenLen = Math.min(340, Math.max(210, this.width * 0.34));
+    this.geometry.ruler.length = Math.round(desiredScreenLen / cam.zoom);
+    this.geometry.ruler.angle = 0;
+    const pos = screenToWorld(this.width * 0.05, this.height * 0.82, cam);
+    this.geometry.ruler.x = pos.x;
+    this.geometry.ruler.y = pos.y;
+  }
+
+  private spawnProtractorInClearArea(): void {
+    const cam = this.activeSlide.camera;
+    const desiredScreenRadius = Math.min(130, Math.max(88, this.width * 0.135));
+    this.geometry.protractor.radius = Math.round(desiredScreenRadius / cam.zoom);
+    this.geometry.protractor.angle = 0;
+    // Lower-right clear area: semicircle extends upward by radius, so y = 0.89 * H keeps it cleanly inside the stage
+    const pos = screenToWorld(this.width * 0.78, this.height * 0.89, cam);
+    this.geometry.protractor.x = pos.x;
+    this.geometry.protractor.y = pos.y;
   }
 
   private makeButton(label: string, title: string, onClick: () => void): HTMLButtonElement {
@@ -512,12 +545,17 @@ export class ChalkForgeApp {
 
   private renderSlidesBar(): void {
     this.slidesBarEl.innerHTML = '';
+
+    const scrollWrap = document.createElement('div');
+    scrollWrap.className = 'cf-slides-scroll';
+
     this.doc.slides.forEach((slide, idx) => {
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.className = `cf-slide-pill${slide.id === this.activeSlide.id ? ' active' : ''}`;
-      pill.textContent = `${idx + 1}. ${slide.title.replace(/^\d+\.\s*/, '').slice(0, 18)}`;
-      pill.title = `${slide.title} (${slide.elements.length} items)`;
+      const cleanTitle = slide.title.replace(/^\d+\.\s*/, '');
+      pill.textContent = `${idx + 1}. ${cleanTitle}`;
+      pill.title = `${slide.title} (${slide.elements.length} items) — double-click to rename`;
       pill.addEventListener('click', () => this.switchSlide(slide.id));
       pill.addEventListener('dblclick', () => {
         const renamed = window.prompt('Rename slide:', slide.title);
@@ -527,8 +565,11 @@ export class ChalkForgeApp {
           this.renderSlidesBar();
         }
       });
-      this.slidesBarEl.appendChild(pill);
+      scrollWrap.appendChild(pill);
     });
+
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'cf-slides-actions';
 
     const addBtn = this.makeButton('+ Slide', 'Add New Blank Slide', () => this.addSlide());
     const dupBtn = this.makeButton('⧉', 'Duplicate Current Slide', () => this.duplicateSlide());
@@ -538,11 +579,14 @@ export class ChalkForgeApp {
     delBtn.classList.add('cf-btn-danger');
     delBtn.disabled = this.doc.slides.length <= 1;
 
-    this.slidesBarEl.appendChild(addBtn);
-    this.slidesBarEl.appendChild(dupBtn);
-    this.slidesBarEl.appendChild(leftBtn);
-    this.slidesBarEl.appendChild(rightBtn);
-    this.slidesBarEl.appendChild(delBtn);
+    actionsWrap.appendChild(addBtn);
+    actionsWrap.appendChild(dupBtn);
+    actionsWrap.appendChild(leftBtn);
+    actionsWrap.appendChild(rightBtn);
+    actionsWrap.appendChild(delBtn);
+
+    this.slidesBarEl.appendChild(scrollWrap);
+    this.slidesBarEl.appendChild(actionsWrap);
   }
 
   private renderPlaybackBar(): void {
@@ -634,7 +678,7 @@ export class ChalkForgeApp {
       sec.className = 'cf-inspector-section';
       sec.innerHTML = `<div class="cf-label"><span>Selection</span><span>${selected.length} items</span></div>`;
       const row = document.createElement('div');
-      row.className = 'cf-row';
+      row.className = 'cf-btn-row-equal';
       row.appendChild(this.makeButton('Duplicate', 'Ctrl+D', () => this.duplicateSelection()));
       const del = this.makeButton('Delete', 'Del', () => this.deleteSelection());
       del.classList.add('cf-btn-danger');
@@ -749,19 +793,24 @@ export class ChalkForgeApp {
       this.renderStrokeInspector(el);
     }
 
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'cf-inspector-actions';
+
     const actions = document.createElement('div');
-    actions.className = 'cf-row';
+    actions.className = 'cf-btn-row-equal';
     actions.appendChild(this.makeButton('↑ Front', 'Bring to Front', () => this.reorderSelectedZ('front')));
     actions.appendChild(this.makeButton('↓ Back', 'Send to Back', () => this.reorderSelectedZ('back')));
-    this.inspectorEl.appendChild(actions);
+    actionsWrap.appendChild(actions);
 
     const actions2 = document.createElement('div');
-    actions2.className = 'cf-row';
+    actions2.className = 'cf-btn-row-equal';
     actions2.appendChild(this.makeButton('Duplicate', 'Ctrl+D', () => this.duplicateSelection()));
     const del = this.makeButton('Delete', 'Del', () => this.deleteSelection());
     del.classList.add('cf-btn-danger');
     actions2.appendChild(del);
-    this.inspectorEl.appendChild(actions2);
+    actionsWrap.appendChild(actions2);
+
+    this.inspectorEl.appendChild(actionsWrap);
   }
 
   private renderStrokeInspector(el: StrokeElement): void {
@@ -804,17 +853,21 @@ export class ChalkForgeApp {
     fillSec.className = 'cf-inspector-section';
     fillSec.innerHTML = `<div class="cf-label"><span>Fill Tint</span></div>`;
     const row = document.createElement('div');
-    row.className = 'cf-row';
+    row.className = 'cf-btn-row-equal';
     const noneBtn = this.makeButton('None', '', () => {
       el.fillColor = 'transparent';
       this.commitHistory();
       this.markDirty();
+      this.renderInspector();
     });
+    if (el.fillColor === 'transparent') noneBtn.classList.add('active');
     const tintBtn = this.makeButton('Soft Tint', '', () => {
       el.fillColor = hexToRgba(el.strokeColor, 0.16);
       this.commitHistory();
       this.markDirty();
+      this.renderInspector();
     });
+    if (el.fillColor !== 'transparent') tintBtn.classList.add('active');
     row.appendChild(noneBtn);
     row.appendChild(tintBtn);
     fillSec.appendChild(row);
@@ -839,7 +892,7 @@ export class ChalkForgeApp {
     }, () => this.commitHistory());
 
     const row = document.createElement('div');
-    row.className = 'cf-row';
+    row.className = 'cf-btn-row-equal';
     const kindBtn = this.makeButton(el.kind === 'arrow' ? '→ Arrow' : '— Line', '', () => {
       el.kind = el.kind === 'arrow' ? 'line' : 'arrow';
       this.commitHistory();
@@ -1013,7 +1066,7 @@ export class ChalkForgeApp {
 
       const dot = document.createElement('span');
       dot.className = 'cf-fn-dot';
-      dot.style.background = fn.color;
+      dot.style.background = adaptColorForTheme(fn.color, this.doc.theme);
       row.appendChild(dot);
 
       const inp = document.createElement('input');
@@ -1120,25 +1173,29 @@ export class ChalkForgeApp {
     boundsSec.appendChild(grid);
 
     const zoomRow = document.createElement('div');
-    zoomRow.className = 'cf-row';
+    zoomRow.className = 'cf-btn-row-3';
     zoomRow.appendChild(
-      this.makeButton('Zoom In', '', () => {
+      this.makeButton('Zoom In', 'Zoom graph axes in', () => {
         this.scaleGraphWindow(el, 0.7);
       })
     );
     zoomRow.appendChild(
-      this.makeButton('Zoom Out', '', () => {
+      this.makeButton('Zoom Out', 'Zoom graph axes out', () => {
         this.scaleGraphWindow(el, 1.4);
       })
     );
-    zoomRow.appendChild(
-      this.makeButton(el.showIntersections ? '● Intx ON' : '○ Intx OFF', '', () => {
+    const intxBtn = this.makeButton(
+      el.showIntersections ? 'Intx ON' : 'Intx OFF',
+      'Toggle automatic curve intersection markers',
+      () => {
         el.showIntersections = !el.showIntersections;
         this.commitHistory();
         this.markDirty();
         this.renderInspector();
-      })
+      }
     );
+    if (el.showIntersections) intxBtn.classList.add('active');
+    zoomRow.appendChild(intxBtn);
     boundsSec.appendChild(zoomRow);
     this.inspectorEl.appendChild(boundsSec);
   }
@@ -1207,6 +1264,10 @@ export class ChalkForgeApp {
 
   private bindEvents(): void {
     window.addEventListener('resize', () => this.resizeCanvas());
+    if (typeof ResizeObserver !== 'undefined') {
+      this.stageResizeObserver = new ResizeObserver(() => this.resizeCanvas());
+      this.stageResizeObserver.observe(this.stageEl);
+    }
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('keyup', (e) => this.onKeyUp(e));
     window.addEventListener('click', (e) => {
@@ -1229,8 +1290,19 @@ export class ChalkForgeApp {
 
   private resizeCanvas(): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    const rect = this.stageEl.getBoundingClientRect();
+    const nextW = Math.max(200, Math.round(rect.width || window.innerWidth - 332));
+    const nextH = Math.max(160, Math.round(rect.height || window.innerHeight - 102));
+    if (
+      nextW === this.width &&
+      nextH === this.height &&
+      this.canvas.width === Math.round(nextW * this.dpr) &&
+      this.canvas.height === Math.round(nextH * this.dpr)
+    ) {
+      return;
+    }
+    this.width = nextW;
+    this.height = nextH;
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
@@ -1970,7 +2042,7 @@ export class ChalkForgeApp {
       return;
     }
     if (e.key === '0') {
-      this.fitToContent();
+      this.fitSlideToViewport();
       return;
     }
     if (e.key === 'PageUp') {
@@ -2177,7 +2249,8 @@ export class ChalkForgeApp {
     ta.style.width = `${Math.max(150, el.w * cam.zoom)}px`;
     ta.style.height = `${Math.max(60, el.h * cam.zoom)}px`;
     ta.style.fontSize = `${Math.max(12, el.fontSize * cam.zoom)}px`;
-    ta.style.color = el.type === 'sticky' ? el.textColor : el.color;
+    ta.style.color =
+      el.type === 'sticky' ? el.textColor : adaptColorForTheme(el.color, this.doc.theme);
     if (el.type === 'sticky') {
       ta.style.background = el.color;
     }
@@ -2191,7 +2264,7 @@ export class ChalkForgeApp {
     });
 
     this.inlineEditor = ta;
-    this.root.appendChild(ta);
+    this.stageEl.appendChild(ta);
     ta.focus();
     ta.select();
     this.markDirty();
@@ -2255,31 +2328,18 @@ export class ChalkForgeApp {
   }
 
   private resetView(): void {
-    this.activeSlide.camera = { x: 60, y: 50, zoom: 1 };
+    this.activeSlide.camera = { x: 48, y: 40, zoom: 1 };
     this.syncZoomLabel();
     this.markDirty();
   }
 
-  private fitToContent(): void {
-    const b = getSelectionBounds(this.activeSlide.elements);
-    if (!b) {
-      this.resetView();
-      return;
+  private fitSlideToViewport(slide: Slide = this.activeSlide): void {
+    const b = getSelectionBounds(slide.elements);
+    slide.camera = computeFitCamera(b, this.width, this.height);
+    if (slide.id === this.activeSlide.id) {
+      this.syncZoomLabel();
+      this.markDirty();
     }
-    const padX = 120;
-    const padY = 120;
-    const availW = Math.max(200, this.width - padX * 2 - 260);
-    const availH = Math.max(200, this.height - padY * 2);
-    const zoom = Math.min(1.5, Math.max(0.2, Math.min(availW / b.w, availH / b.h)));
-    const cx = b.x + b.w / 2;
-    const cy = b.y + b.h / 2;
-    this.activeSlide.camera = {
-      x: (this.width - 200) / 2 - cx * zoom,
-      y: this.height / 2 - cy * zoom,
-      zoom
-    };
-    this.syncZoomLabel();
-    this.markDirty();
   }
 
   // History & Clipboard
@@ -2357,6 +2417,7 @@ export class ChalkForgeApp {
     this.playbackStep = null;
     this.doc.activeSlideId = id;
     this.selectedIds.clear();
+    this.fitSlideToViewport();
     this.syncAllUi();
     this.scheduleSave();
     this.markDirty();
@@ -2497,6 +2558,7 @@ export class ChalkForgeApp {
     document.documentElement.dataset.theme = this.doc.theme;
     this.strokeColor = THEME_PALETTES[this.doc.theme].defaultInk;
     this.selectedIds.clear();
+    this.fitSlideToViewport();
     this.history.reset(this.doc);
     this.syncAllUi();
     this.scheduleSave();
@@ -2588,6 +2650,7 @@ export class ChalkForgeApp {
       document.documentElement.dataset.theme = this.doc.theme;
       this.selectedIds.clear();
       this.playbackStep = null;
+      this.fitSlideToViewport();
       this.history.reset(this.doc);
       this.syncAllUi();
       this.scheduleSave();
@@ -2693,17 +2756,23 @@ export class ChalkForgeApp {
   }
 
   private showToast(msg: string): void {
+    if (this.toastTimeout !== null) {
+      window.clearTimeout(this.toastTimeout);
+      this.toastTimeout = null;
+    }
     this.toastEl.textContent = msg;
     this.toastEl.classList.add('visible');
-    if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
     this.toastTimeout = window.setTimeout(() => {
       this.toastEl.classList.remove('visible');
-    }, 2400);
+      this.toastTimeout = null;
+    }, 2800);
   }
 
   destroy(): void {
     window.cancelAnimationFrame(this.rafId);
     this.stopPlaybackTimer();
+    this.stageResizeObserver?.disconnect();
+    if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
   }
 }
 

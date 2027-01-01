@@ -47,6 +47,42 @@ export function zoomAtPoint(
   };
 }
 
+/**
+ * Computes a centered camera framing `bounds` inside the visible canvas viewport
+ * with balanced breathing room on all sides.
+ */
+export function computeFitCamera(
+  bounds: Bounds | null,
+  viewportWidth: number,
+  viewportHeight: number,
+  options?: { paddingX?: number; paddingY?: number; maxZoom?: number; minZoom?: number }
+): Camera {
+  const w = Math.max(200, viewportWidth);
+  const h = Math.max(160, viewportHeight);
+  if (!bounds || bounds.w <= 0 || bounds.h <= 0) {
+    return { x: 48, y: 40, zoom: 1 };
+  }
+
+  const padX = options?.paddingX ?? Math.max(36, Math.min(64, w * 0.055));
+  const padY = options?.paddingY ?? Math.max(32, Math.min(56, h * 0.065));
+  const maxZoom = options?.maxZoom ?? 1.15;
+  const minZoom = options?.minZoom ?? 0.25;
+
+  const availW = Math.max(120, w - padX * 2);
+  const availH = Math.max(100, h - padY * 2);
+  const rawZoom = Math.min(availW / bounds.w, availH / bounds.h);
+  const zoom = clampZoom(Math.min(maxZoom, Math.max(minZoom, rawZoom)));
+
+  const cx = bounds.x + bounds.w / 2;
+  const cy = bounds.y + bounds.h / 2;
+
+  return {
+    x: w / 2 - cx * zoom,
+    y: h / 2 - cy * zoom,
+    zoom
+  };
+}
+
 export function getElementBounds(el: BoardElement): Bounds {
   switch (el.type) {
     case 'stroke': {

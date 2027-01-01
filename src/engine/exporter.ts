@@ -16,6 +16,7 @@ import {
 } from './strokes.ts';
 import { compileExpression, sampleFunction } from '../math/parser.ts';
 import { renderFormulaToSvg } from '../math/formula.ts';
+import { adaptColorForTheme, resolveFormulaThemeStyle } from './colors.ts';
 
 function esc(s: string): string {
   return s
@@ -115,37 +116,40 @@ function elementToSvg(el: BoardElement, theme: ThemeMode, defs: string[]): strin
     case 'stroke': {
       if (el.points.length === 0) return '';
       const smoothed = catmullRomSpline(el.points, 3);
+      const col = adaptColorForTheme(el.color, theme, el.tool === 'highlighter' ? 'highlighter' : 'ink');
       if (el.tool === 'highlighter') {
         const d = pointsToSmoothSvgPath(smoothed);
-        return `<path d="${d}" fill="none" stroke="${esc(el.color)}" stroke-width="${el.width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="${el.opacity.toFixed(2)}" />`;
+        return `<path d="${d}" fill="none" stroke="${esc(col)}" stroke-width="${el.width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="${el.opacity.toFixed(2)}" />`;
       }
       const segs = computeStrokeWidths(smoothed, el.width, true);
       const outline = strokeToVariableOutlineSvgPath(segs);
-      return `<path d="${outline}" fill="${esc(el.color)}" opacity="${el.opacity.toFixed(2)}" />`;
+      return `<path d="${outline}" fill="${esc(col)}" opacity="${el.opacity.toFixed(2)}" />`;
     }
 
     case 'shape': {
       const fill = el.fillColor === 'transparent' ? 'none' : esc(el.fillColor);
+      const strokeCol = adaptColorForTheme(el.strokeColor, theme);
       let geom = '';
       if (el.shape === 'rect') {
-        geom = `<rect x="${el.x.toFixed(1)}" y="${el.y.toFixed(1)}" width="${el.w.toFixed(1)}" height="${el.h.toFixed(1)}" rx="8" fill="${fill}" stroke="${esc(el.strokeColor)}" stroke-width="${el.strokeWidth}" />`;
+        geom = `<rect x="${el.x.toFixed(1)}" y="${el.y.toFixed(1)}" width="${el.w.toFixed(1)}" height="${el.h.toFixed(1)}" rx="8" fill="${fill}" stroke="${esc(strokeCol)}" stroke-width="${el.strokeWidth}" />`;
       } else if (el.shape === 'ellipse') {
-        geom = `<ellipse cx="${(el.x + el.w / 2).toFixed(1)}" cy="${(el.y + el.h / 2).toFixed(1)}" rx="${(el.w / 2).toFixed(1)}" ry="${(el.h / 2).toFixed(1)}" fill="${fill}" stroke="${esc(el.strokeColor)}" stroke-width="${el.strokeWidth}" />`;
+        geom = `<ellipse cx="${(el.x + el.w / 2).toFixed(1)}" cy="${(el.y + el.h / 2).toFixed(1)}" rx="${(el.w / 2).toFixed(1)}" ry="${(el.h / 2).toFixed(1)}" fill="${fill}" stroke="${esc(strokeCol)}" stroke-width="${el.strokeWidth}" />`;
       } else {
         const cx = el.x + el.w / 2;
         const cy = el.y + el.h / 2;
         const pts = `${cx.toFixed(1)},${el.y.toFixed(1)} ${(el.x + el.w).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(el.y + el.h).toFixed(1)} ${el.x.toFixed(1)},${cy.toFixed(1)}`;
-        geom = `<polygon points="${pts}" fill="${fill}" stroke="${esc(el.strokeColor)}" stroke-width="${el.strokeWidth}" stroke-linejoin="round" />`;
+        geom = `<polygon points="${pts}" fill="${fill}" stroke="${esc(strokeCol)}" stroke-width="${el.strokeWidth}" stroke-linejoin="round" />`;
       }
 
       const labelSvg = el.label.trim()
-        ? `<text x="${(el.x + el.w / 2).toFixed(1)}" y="${(el.y + el.h / 2).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, -apple-system, sans-serif" font-size="${el.fontSize}" fill="${esc(el.strokeColor)}">${esc(el.label)}</text>`
+        ? `<text x="${(el.x + el.w / 2).toFixed(1)}" y="${(el.y + el.h / 2).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, -apple-system, sans-serif" font-size="${el.fontSize}" fill="${esc(strokeCol)}">${esc(el.label)}</text>`
         : '';
 
       return `<g>${geom}${labelSvg}</g>`;
     }
 
     case 'connector': {
+      const strokeCol = adaptColorForTheme(el.strokeColor, theme);
       const dash = el.dashed ? ' stroke-dasharray="8 6"' : '';
       let arrowSvg = '';
       if (el.kind === 'arrow') {
@@ -157,12 +161,13 @@ function elementToSvg(el: BoardElement, theme: ThemeMode, defs: string[]): strin
         const py1 = el.y2 - headLen * Math.sin(a1);
         const px2 = el.x2 - headLen * Math.cos(a2);
         const py2 = el.y2 - headLen * Math.sin(a2);
-        arrowSvg = `<polygon points="${el.x2.toFixed(1)},${el.y2.toFixed(1)} ${px1.toFixed(1)},${py1.toFixed(1)} ${px2.toFixed(1)},${py2.toFixed(1)}" fill="${esc(el.strokeColor)}" />`;
+        arrowSvg = `<polygon points="${el.x2.toFixed(1)},${el.y2.toFixed(1)} ${px1.toFixed(1)},${py1.toFixed(1)} ${px2.toFixed(1)},${py2.toFixed(1)}" fill="${esc(strokeCol)}" />`;
       }
-      return `<g><line x1="${el.x1.toFixed(1)}" y1="${el.y1.toFixed(1)}" x2="${el.x2.toFixed(1)}" y2="${el.y2.toFixed(1)}" stroke="${esc(el.strokeColor)}" stroke-width="${el.strokeWidth}" stroke-linecap="round"${dash} />${arrowSvg}</g>`;
+      return `<g><line x1="${el.x1.toFixed(1)}" y1="${el.y1.toFixed(1)}" x2="${el.x2.toFixed(1)}" y2="${el.y2.toFixed(1)}" stroke="${esc(strokeCol)}" stroke-width="${el.strokeWidth}" stroke-linecap="round"${dash} />${arrowSvg}</g>`;
     }
 
     case 'text': {
+      const col = adaptColorForTheme(el.color, theme);
       const lines = el.text.split('\n');
       const lh = el.fontSize * 1.35;
       const tspans = lines
@@ -171,7 +176,7 @@ function elementToSvg(el: BoardElement, theme: ThemeMode, defs: string[]): strin
             `<tspan x="${(el.x + 6).toFixed(1)}" dy="${idx === 0 ? el.fontSize : lh}">${esc(line || ' ')}</tspan>`
         )
         .join('');
-      return `<text y="${(el.y + 4).toFixed(1)}" font-family="system-ui, -apple-system, sans-serif" font-size="${el.fontSize}" fill="${esc(el.color)}">${tspans}</text>`;
+      return `<text y="${(el.y + 4).toFixed(1)}" font-family="system-ui, -apple-system, sans-serif" font-size="${el.fontSize}" fill="${esc(col)}">${tspans}</text>`;
     }
 
     case 'sticky': {
@@ -187,24 +192,26 @@ function elementToSvg(el: BoardElement, theme: ThemeMode, defs: string[]): strin
     }
 
     case 'formula': {
-      const card = `<rect x="${el.x.toFixed(1)}" y="${el.y.toFixed(1)}" width="${el.w.toFixed(1)}" height="${el.h.toFixed(1)}" rx="10" fill="${esc(el.bgColor)}" stroke="${esc(el.borderColor)}" stroke-width="1.4" />`;
+      const style = resolveFormulaThemeStyle(el, theme);
+      const card = `<rect x="${el.x.toFixed(1)}" y="${el.y.toFixed(1)}" width="${el.w.toFixed(1)}" height="${el.h.toFixed(1)}" rx="10" fill="${esc(style.bgColor)}" stroke="${esc(style.borderColor)}" stroke-width="1.4" />`;
       const formulaSvg = renderFormulaToSvg(
         el.source,
         el.x + el.w / 2,
         el.y + el.h / 2,
         el.fontSize,
-        el.color
+        style.color
       );
       return `<g>${card}${formulaSvg}</g>`;
     }
 
     case 'graph':
-      return graphToSvg(el, palette, defs);
+      return graphToSvg(el, theme, palette, defs);
   }
 }
 
 function graphToSvg(
   el: GraphElement,
+  theme: ThemeMode,
   palette: (typeof THEME_PALETTES)[ThemeMode],
   defs: string[]
 ): string {
@@ -268,13 +275,14 @@ function graphToSvg(
     const compiled = compileExpression(fnItem.expression);
     if (!compiled.ok) continue;
     const segs = sampleFunction(compiled.fn, el.xMin, el.xMax, 240, el.yMax - el.yMin);
+    const curveCol = adaptColorForTheme(fnItem.color, theme);
     for (const seg of segs) {
       if (seg.length < 2) continue;
       const d = seg
         .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${mapX(pt.x).toFixed(1)} ${mapY(pt.y).toFixed(1)}`)
         .join(' ');
       inner.push(
-        `<path d="${d}" fill="none" stroke="${esc(fnItem.color)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`
+        `<path d="${d}" fill="none" stroke="${esc(curveCol)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`
       );
     }
   }
