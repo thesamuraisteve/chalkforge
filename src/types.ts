@@ -1,6 +1,18 @@
-export type ThemeMode = 'chalkboard' | 'classroom';
+export type ThemeMode = 'slate' | 'chalkboard' | 'classroom' | 'blueprint' | 'oled';
 
 export type BackgroundPattern = 'dots' | 'grid' | 'ruled' | 'isometric' | 'blank';
+
+export type FontStyleMode = 'sans' | 'chalk' | 'mono';
+
+export type GridSizeOption = 16 | 24 | 32 | 48;
+
+export type AddonId =
+  | 'scientific-calculator'
+  | 'classroom-timer'
+  | 'stem-formulas'
+  | 'data-chart-builder'
+  | 'code-stencils'
+  | 'live-poll';
 
 export type ToolType =
   | 'select'
@@ -64,10 +76,18 @@ export interface AnchorRef {
   side: AnchorSide;
 }
 
+export interface AlignmentGuide {
+  orientation: 'vertical' | 'horizontal';
+  pos: number;
+  from: number;
+  to: number;
+}
+
 export interface BaseElement {
   id: string;
   type: string;
   createdAt: number;
+  locked?: boolean;
 }
 
 export interface StrokeElement extends BaseElement {
@@ -168,6 +188,48 @@ export interface FormulaElement extends BaseElement {
   borderColor: string;
 }
 
+export interface TableElement extends BaseElement {
+  type: 'table';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+  headers: string[];
+  rows: string[][];
+  accentColor: string;
+}
+
+export interface ChartDatum {
+  label: string;
+  value: number;
+  color: string;
+}
+
+export interface ChartElement extends BaseElement {
+  type: 'chart';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+  chartKind: 'bar' | 'horizontal-bar';
+  items: ChartDatum[];
+  accentColor: string;
+}
+
+export interface CodeElement extends BaseElement {
+  type: 'code';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+  language: string;
+  code: string;
+  fontSize: number;
+}
+
 export type BoardElement =
   | StrokeElement
   | ShapeElement
@@ -175,7 +237,10 @@ export type BoardElement =
   | TextElement
   | StickyElement
   | GraphElement
-  | FormulaElement;
+  | FormulaElement
+  | TableElement
+  | ChartElement
+  | CodeElement;
 
 export interface Slide {
   id: string;
@@ -222,6 +287,19 @@ export interface GeometryOverlayState {
   protractor: ProtractorState;
 }
 
+export interface WorkspaceSettings {
+  theme: ThemeMode;
+  accentColor: string;
+  gridSize: GridSizeOption;
+  snapToGrid: boolean;
+  smartGuides: boolean;
+  strokeSmoothing: number; // 0..100
+  fontStyle: FontStyleMode;
+  showMinimap: boolean;
+  showToolLabels: boolean;
+  enabledAddons: Record<AddonId, boolean>;
+}
+
 export interface ThemePalette {
   canvasBg: string;
   patternColor: string;
@@ -235,9 +313,27 @@ export interface ThemePalette {
   graphAxis: string;
   graphGrid: string;
   selectionColor: string;
+  guideColor: string;
+  isLight: boolean;
 }
 
 export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
+  slate: {
+    canvasBg: '#0f172a',
+    patternColor: 'rgba(148, 163, 184, 0.16)',
+    patternAccent: 'rgba(148, 163, 184, 0.30)',
+    defaultInk: '#f8fafc',
+    surfaceBg: '#1e293b',
+    surfaceBorder: 'rgba(148, 163, 184, 0.22)',
+    textPrimary: '#f1f5f9',
+    textMuted: '#94a3b8',
+    graphBg: '#111c33',
+    graphAxis: '#cbd5e1',
+    graphGrid: 'rgba(148, 163, 184, 0.16)',
+    selectionColor: '#38bdf8',
+    guideColor: '#22d3ee',
+    isLight: false
+  },
   chalkboard: {
     canvasBg: '#131d19',
     patternColor: 'rgba(226, 240, 232, 0.14)',
@@ -250,7 +346,9 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
     graphBg: '#101916',
     graphAxis: '#c9ded2',
     graphGrid: 'rgba(180, 212, 195, 0.15)',
-    selectionColor: '#5eead4'
+    selectionColor: '#5eead4',
+    guideColor: '#22d3ee',
+    isLight: false
   },
   classroom: {
     canvasBg: '#f8fafc',
@@ -264,9 +362,53 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
     graphBg: '#ffffff',
     graphAxis: '#1e293b',
     graphGrid: 'rgba(100, 116, 139, 0.18)',
-    selectionColor: '#2563eb'
+    selectionColor: '#2563eb',
+    guideColor: '#0891b2',
+    isLight: true
+  },
+  blueprint: {
+    canvasBg: '#0b1e3d',
+    patternColor: 'rgba(125, 211, 252, 0.18)',
+    patternAccent: 'rgba(125, 211, 252, 0.36)',
+    defaultInk: '#e0f2fe',
+    surfaceBg: '#102952',
+    surfaceBorder: 'rgba(125, 211, 252, 0.25)',
+    textPrimary: '#f0f9ff',
+    textMuted: '#93c5fd',
+    graphBg: '#091933',
+    graphAxis: '#bae6fd',
+    graphGrid: 'rgba(125, 211, 252, 0.18)',
+    selectionColor: '#38bdf8',
+    guideColor: '#67e8f9',
+    isLight: false
+  },
+  oled: {
+    canvasBg: '#000000',
+    patternColor: 'rgba(255, 255, 255, 0.18)',
+    patternAccent: 'rgba(255, 255, 255, 0.34)',
+    defaultInk: '#ffffff',
+    surfaceBg: '#0a0a0a',
+    surfaceBorder: 'rgba(255, 255, 255, 0.28)',
+    textPrimary: '#ffffff',
+    textMuted: '#b3b3b3',
+    graphBg: '#050505',
+    graphAxis: '#ffffff',
+    graphGrid: 'rgba(255, 255, 255, 0.16)',
+    selectionColor: '#facc15',
+    guideColor: '#22d3ee',
+    isLight: false
   }
 };
+
+export function isValidThemeMode(val: unknown): val is ThemeMode {
+  return (
+    val === 'slate' ||
+    val === 'chalkboard' ||
+    val === 'classroom' ||
+    val === 'blueprint' ||
+    val === 'oled'
+  );
+}
 
 export function generateId(prefix = 'el'): string {
   const rand = Math.random().toString(36).slice(2, 9);

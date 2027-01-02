@@ -123,6 +123,9 @@ export function getElementBounds(el: BoardElement): Bounds {
     case 'sticky':
     case 'graph':
     case 'formula':
+    case 'table':
+    case 'chart':
+    case 'code':
       return {
         x: el.w >= 0 ? el.x : el.x + el.w,
         y: el.h >= 0 ? el.y : el.y + el.h,
@@ -217,7 +220,10 @@ export function hitTestElement(el: BoardElement, pt: Point, tolerance = 8): bool
     case 'text':
     case 'sticky':
     case 'graph':
-    case 'formula': {
+    case 'formula':
+    case 'table':
+    case 'chart':
+    case 'code': {
       const b = getElementBounds(el);
       return (
         pt.x >= b.x - tolerance * 0.3 &&
@@ -399,6 +405,9 @@ export function translateElement(
     case 'sticky':
     case 'graph':
     case 'formula':
+    case 'table':
+    case 'chart':
+    case 'code':
       return { ...el, x: el.x + dx, y: el.y + dy };
   }
 }
@@ -440,8 +449,22 @@ export function resizeElementWithHandle(
 
   if (el.type === 'stroke') return el;
 
-  const minW = el.type === 'graph' ? 240 : el.type === 'formula' ? 120 : minSize;
-  const minH = el.type === 'graph' ? 180 : el.type === 'formula' ? 60 : minSize;
+  const minW =
+    el.type === 'graph' || el.type === 'chart'
+      ? 240
+      : el.type === 'table' || el.type === 'code'
+        ? 220
+        : el.type === 'formula'
+          ? 120
+          : minSize;
+  const minH =
+    el.type === 'graph' || el.type === 'chart'
+      ? 180
+      : el.type === 'table' || el.type === 'code'
+        ? 120
+        : el.type === 'formula'
+          ? 60
+          : minSize;
 
   let left = el.x;
   let top = el.y;

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --cf-bg: #111b17;
   --cf-chrome: #16221d;
   --cf-chrome-elevated: #1c2b25;
@@ -22,10 +23,34 @@
   --cf-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
   --cf-radius: 10px;
   --cf-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --cf-board-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --cf-mono: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, monospace;
 }
 
+/* Theme 1: Midnight Slate */
+html[data-theme='slate'] {
+  color-scheme: dark;
+  --cf-bg: #0f172a;
+  --cf-chrome: #141e33;
+  --cf-chrome-elevated: #1e293b;
+  --cf-panel: rgba(20, 30, 51, 0.97);
+  --cf-panel-solid: #162238;
+  --cf-panel-hover: rgba(255, 255, 255, 0.08);
+  --cf-btn-bg: rgba(148, 163, 184, 0.08);
+  --cf-btn-hover: rgba(148, 163, 184, 0.16);
+  --cf-btn-border: rgba(148, 163, 184, 0.22);
+  --cf-btn-border-hover: rgba(148, 163, 184, 0.4);
+  --cf-border: rgba(148, 163, 184, 0.16);
+  --cf-text: #f1f5f9;
+  --cf-muted: #94a3b8;
+  --cf-accent: #38bdf8;
+  --cf-accent-fg: #082032;
+  --cf-toast-bg: rgba(15, 23, 42, 0.96);
+}
+
+/* Theme 3: Classroom Paper (Light) */
 html[data-theme='classroom'] {
+  color-scheme: light;
   --cf-bg: #f8fafc;
   --cf-chrome: #ffffff;
   --cf-chrome-elevated: #f1f5f9;
@@ -47,6 +72,49 @@ html[data-theme='classroom'] {
   --cf-scrollbar-hover: #94a3b8;
   --cf-toast-bg: rgba(15, 23, 42, 0.94);
   --cf-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+}
+
+/* Theme 4: Engineering Blueprint */
+html[data-theme='blueprint'] {
+  color-scheme: dark;
+  --cf-bg: #0b1e3d;
+  --cf-chrome: #0d2449;
+  --cf-chrome-elevated: #123060;
+  --cf-panel: rgba(13, 36, 73, 0.97);
+  --cf-panel-solid: #0f2954;
+  --cf-panel-hover: rgba(125, 211, 252, 0.1);
+  --cf-btn-bg: rgba(125, 211, 252, 0.07);
+  --cf-btn-hover: rgba(125, 211, 252, 0.15);
+  --cf-btn-border: rgba(125, 211, 252, 0.26);
+  --cf-btn-border-hover: rgba(125, 211, 252, 0.45);
+  --cf-border: rgba(125, 211, 252, 0.2);
+  --cf-text: #f0f9ff;
+  --cf-muted: #93c5fd;
+  --cf-accent: #38bdf8;
+  --cf-accent-fg: #071b36;
+  --cf-toast-bg: rgba(7, 22, 46, 0.96);
+}
+
+/* Theme 5: High-Contrast OLED */
+html[data-theme='oled'] {
+  color-scheme: dark;
+  --cf-bg: #000000;
+  --cf-chrome: #050505;
+  --cf-chrome-elevated: #121212;
+  --cf-panel: rgba(8, 8, 8, 0.98);
+  --cf-panel-solid: #0a0a0a;
+  --cf-panel-hover: rgba(255, 255, 255, 0.12);
+  --cf-btn-bg: rgba(255, 255, 255, 0.08);
+  --cf-btn-hover: rgba(255, 255, 255, 0.16);
+  --cf-btn-border: rgba(255, 255, 255, 0.34);
+  --cf-btn-border-hover: rgba(255, 255, 255, 0.6);
+  --cf-border: rgba(255, 255, 255, 0.24);
+  --cf-text: #ffffff;
+  --cf-muted: #c4c4c4;
+  --cf-accent: #facc15;
+  --cf-accent-fg: #000000;
+  --cf-toast-bg: #0a0a0a;
+  --cf-shadow: 0 12px 36px rgba(0, 0, 0, 0.85);
 }
 
 *,
@@ -214,8 +282,8 @@ body {
   font-size: 13.5px;
   font-weight: 600;
   padding: 4px 8px;
-  width: clamp(140px, 19vw, 260px);
-  min-width: 120px;
+  width: clamp(120px, 14vw, 200px);
+  min-width: 110px;
   font-family: var(--cf-font);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -794,9 +862,811 @@ html[data-theme='classroom'] .cf-select {
     grid-template-columns: 52px minmax(0, 1fr) 244px;
   }
   .cf-lesson-title {
-    width: 180px;
+    width: 140px;
   }
 }
+
+/* ============================================================================
+   ChalkForge v3 — Tool Labels, Zen Mode, Minimap, Command Palette, Customize,
+   Add-Ons Marketplace Drawer & Floating Classroom Widgets
+   ============================================================================ */
+
+.cf-cmd-trigger {
+  font-family: var(--cf-mono);
+  font-size: 11.5px;
+  border-color: var(--cf-btn-border);
+  background: var(--cf-btn-bg);
+  padding: 4px 8px;
+}
+
+/* Expanded Tool Rail with Text Labels */
+.cf-shell.cf-tool-labels {
+  grid-template-columns: 82px minmax(0, 1fr) 276px;
+}
+
+.cf-shell.cf-tool-labels .cf-tool-btn {
+  width: 68px;
+  height: auto;
+  padding: 5px 4px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.cf-tool-lbl {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
+  opacity: 0.9;
+}
+
+.cf-shell.cf-tool-labels .cf-tool-key {
+  top: 2px;
+  right: 4px;
+  bottom: auto;
+  font-size: 8px;
+}
+
+/* Zen / Presenter Mode */
+.cf-shell.cf-zen {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'stage';
+}
+
+.cf-shell.cf-zen .cf-topbar,
+.cf-shell.cf-zen .cf-toolbar,
+.cf-shell.cf-zen .cf-inspector,
+.cf-shell.cf-zen .cf-bottombar {
+  display: none;
+}
+
+.cf-zen-pill {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 600;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 999px;
+  border-color: var(--cf-btn-border);
+}
+
+.cf-shell.cf-zen .cf-zen-pill {
+  display: flex;
+}
+
+/* Collapsible Bottom-Right Minimap Navigator */
+.cf-minimap {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 420;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--cf-btn-border);
+  background: var(--cf-panel-solid);
+  box-shadow: var(--cf-shadow);
+}
+
+.cf-minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  background: var(--cf-chrome-elevated);
+  border-bottom: 1px solid var(--cf-border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cf-muted);
+}
+
+.cf-minimap.collapsed .cf-minimap-header {
+  border-bottom: none;
+}
+
+.cf-minimap.collapsed .cf-minimap-body {
+  display: none;
+}
+
+.cf-minimap-toggle {
+  border: none;
+  background: transparent;
+  color: var(--cf-text);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.cf-minimap-toggle:hover {
+  background: var(--cf-panel-hover);
+}
+
+.cf-minimap-body {
+  padding: 4px;
+  line-height: 0;
+}
+
+.cf-minimap-canvas {
+  display: block;
+  border-radius: 6px;
+  cursor: crosshair;
+}
+
+/* Command Palette (Ctrl+K) */
+.cf-cmd-backdrop {
+  align-items: start;
+  padding-top: 10vh;
+}
+
+.cf-cmd-modal {
+  width: min(580px, 94vw);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.cf-cmd-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-cmd-icon {
+  font-size: 16px;
+  color: var(--cf-accent);
+  font-weight: 700;
+}
+
+.cf-cmd-input {
+  flex: 1 1 auto;
+  border: none;
+  background: transparent;
+  color: var(--cf-text);
+  font-size: 14.5px;
+  font-family: var(--cf-font);
+  outline: none;
+}
+
+.cf-cmd-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cf-cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cf-text);
+  font-family: var(--cf-font);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cf-cmd-item.active,
+.cf-cmd-item:hover {
+  background: var(--cf-btn-hover);
+  border-color: var(--cf-btn-border);
+}
+
+.cf-cmd-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cf-cmd-cat {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--cf-btn-bg);
+  border: 1px solid var(--cf-border);
+  color: var(--cf-muted);
+  flex-shrink: 0;
+}
+
+.cf-cmd-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cf-cmd-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--cf-muted);
+  font-size: 13px;
+}
+
+.cf-cmd-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-top: 1px solid var(--cf-border);
+  font-size: 11px;
+  color: var(--cf-muted);
+  background: var(--cf-chrome-elevated);
+}
+
+/* Workspace Customisation Modal */
+.cf-customize-modal {
+  width: min(680px, 95vw);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cf-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cf-modal-head h2 {
+  margin: 0;
+}
+
+.cf-modal-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--cf-muted);
+}
+
+.cf-cust-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cf-cust-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.cf-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cf-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1.5px solid var(--cf-border);
+  background: var(--cf-btn-bg);
+  color: var(--cf-text);
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--cf-font);
+  transition: border-color 120ms ease, transform 100ms ease;
+}
+
+.cf-theme-card:hover {
+  border-color: var(--cf-btn-border-hover);
+  transform: translateY(-1px);
+}
+
+.cf-theme-card.active {
+  border-color: var(--cf-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cf-accent) 30%, transparent);
+}
+
+.cf-theme-preview {
+  height: 40px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.cf-theme-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.cf-theme-line {
+  height: 3px;
+  width: 75%;
+  border-radius: 99px;
+}
+
+.cf-theme-line.short {
+  width: 48%;
+}
+
+.cf-theme-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.cf-theme-tag {
+  font-size: 10px;
+  color: var(--cf-muted);
+  line-height: 1.25;
+}
+
+.cf-color-input {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--cf-btn-border);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.cf-seg-row {
+  display: flex;
+  gap: 5px;
+}
+
+.cf-seg-row .cf-btn {
+  flex: 1 1 0;
+  border: 1px solid var(--cf-btn-border);
+  background: var(--cf-btn-bg);
+  padding: 5px 6px;
+  font-size: 12px;
+}
+
+.cf-toggle-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cf-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-btn-bg);
+  cursor: pointer;
+}
+
+.cf-toggle-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--cf-accent);
+  cursor: pointer;
+}
+
+.cf-toggle-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cf-toggle-hint {
+  font-size: 10.5px;
+  color: var(--cf-muted);
+}
+
+.cf-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cf-border);
+}
+
+.cf-modal-credit {
+  font-size: 11px;
+  color: var(--cf-muted);
+}
+
+/* Modular Add-Ons Marketplace Drawer (docked inside .cf-stage) */
+.cf-addons-drawer {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: 320px;
+  max-width: calc(100% - 20px);
+  z-index: 540;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-color: var(--cf-btn-border);
+}
+
+.cf-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--cf-border);
+  background: var(--cf-chrome-elevated);
+}
+
+.cf-drawer-sub {
+  font-size: 11px;
+  color: var(--cf-muted);
+  margin-top: 2px;
+}
+
+.cf-drawer-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-drawer-tab {
+  border: 1px solid var(--cf-border);
+  background: var(--cf-btn-bg);
+  color: var(--cf-text);
+  border-radius: 7px;
+  padding: 5px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--cf-font);
+  cursor: pointer;
+}
+
+.cf-drawer-tab.active {
+  background: var(--cf-accent);
+  color: var(--cf-accent-fg);
+  border-color: transparent;
+}
+
+.cf-drawer-tab:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.cf-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.cf-addon-card {
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-btn-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cf-addon-card.disabled {
+  opacity: 0.55;
+}
+
+.cf-addon-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cf-addon-card-top input[type='checkbox'] {
+  accent-color: var(--cf-accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.cf-addon-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.cf-addon-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--cf-muted);
+}
+
+.cf-addon-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.cf-addon-cat {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--cf-chrome-elevated);
+  border: 1px solid var(--cf-border);
+  color: var(--cf-muted);
+}
+
+.cf-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.cf-chip {
+  border: 1px solid var(--cf-btn-border);
+  background: var(--cf-btn-bg);
+  color: var(--cf-text);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--cf-font);
+  cursor: pointer;
+}
+
+.cf-chip.active {
+  background: var(--cf-accent);
+  color: var(--cf-accent-fg);
+  border-color: transparent;
+}
+
+.cf-stamp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cf-stamp-card {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-btn-bg);
+  color: var(--cf-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--cf-font);
+}
+
+.cf-stamp-card:hover {
+  background: var(--cf-btn-hover);
+  border-color: var(--cf-accent);
+}
+
+.cf-stamp-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cf-stamp-src {
+  font-size: 10.5px;
+  color: var(--cf-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cf-builder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Dockable Floating Classroom Widgets (Calculator, Timer, Live Poll) */
+.cf-float-widget {
+  position: absolute;
+  z-index: 480;
+  width: 268px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-color: var(--cf-btn-border);
+}
+
+.cf-float-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: var(--cf-chrome-elevated);
+  border-bottom: 1px solid var(--cf-border);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: grab;
+}
+
+.cf-float-head:active {
+  cursor: grabbing;
+}
+
+.cf-float-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cf-calc-result {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--cf-btn-bg);
+  border: 1px solid var(--cf-border);
+  font-size: 12px;
+  color: var(--cf-accent);
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+
+.cf-calc-result.err {
+  color: var(--cf-danger);
+}
+
+.cf-calc-keys {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cf-calc-key {
+  border: 1px solid var(--cf-btn-border);
+  background: var(--cf-btn-bg);
+  color: var(--cf-text);
+  border-radius: 6px;
+  padding: 6px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--cf-mono);
+  cursor: pointer;
+}
+
+.cf-calc-key:hover {
+  background: var(--cf-btn-hover);
+}
+
+.cf-calc-key.primary {
+  background: var(--cf-accent);
+  color: var(--cf-accent-fg);
+  border-color: transparent;
+}
+
+.cf-calc-hist {
+  font-size: 10.5px;
+  color: var(--cf-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 54px;
+  overflow-y: auto;
+}
+
+.cf-timer-readout {
+  text-align: center;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  color: var(--cf-text);
+}
+
+.cf-timer-readout.warn {
+  color: var(--cf-danger);
+}
+
+.cf-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--cf-btn-bg);
+  overflow: hidden;
+  border: 1px solid var(--cf-border);
+}
+
+.cf-progress-fill {
+  height: 100%;
+  background: var(--cf-accent);
+  transition: width 250ms linear;
+}
+
+.cf-poll-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cf-poll-row {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--cf-btn-border);
+  background: var(--cf-btn-bg);
+  color: var(--cf-text);
+  cursor: pointer;
+  overflow: hidden;
+  font-family: var(--cf-font);
+}
+
+.cf-poll-row:hover {
+  border-color: var(--cf-accent);
+}
+
+.cf-poll-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  pointer-events: none;
+  transition: width 180ms ease;
+}
+
+.cf-poll-opt {
+  position: relative;
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.cf-poll-stat {
+  position: relative;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.cf-poll-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 
 @media (max-width: 920px) {
   .cf-shell {
