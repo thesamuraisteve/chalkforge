@@ -1,10 +1,14 @@
 import {
   THEME_PALETTES,
+  isValidThemeMode,
   type BackgroundPattern,
   type BoardElement,
+  type ChartElement,
+  type CodeElement,
   type GraphElement,
   type LessonDocument,
   type Slide,
+  type TableElement,
   type ThemeMode
 } from '../types.ts';
 import { getSelectionBounds } from './geometry.ts';
@@ -206,7 +210,125 @@ function elementToSvg(el: BoardElement, theme: ThemeMode, defs: string[]): strin
 
     case 'graph':
       return graphToSvg(el, theme, palette, defs);
+
+    case 'table':
+      return tableToSvg(el, theme, palette);
+
+    case 'chart':
+      return chartToSvg(el, theme, palette);
+
+    case 'code':
+      return codeToSvg(el, theme, palette);
   }
+}
+
+function tableToSvg(
+  el: TableElement,
+  theme: ThemeMode,
+  palette: (typeof THEME_PALETTES)[ThemeMode]
+): string {
+  const accent = adaptColorForTheme(el.accentColor, theme);
+  const cols = Math.max(1, el.headers.length);
+  const colW = el.w / cols;
+  const titleH = 34;
+  const headerH = 30;
+  const rowCount = Math.max(1, el.rows.length);
+  const rowH = Math.max(24, (el.h - titleH - headerH) / rowCount);
+  const parts: string[] = [];
+
+  parts.push(
+    `<rect x="${el.x.toFixed(1)}" y="${el.y.toFixed(1)}" width="${el.w.toFixed(1)}" height="${el.h.toFixed(1)}" rx="10" fill="${esc(palette.graphBg)}" stroke="${esc(palette.surfaceBorder)}" stroke-width="1.4" />`
+  );
+  parts.push(
+    `<text x="${(el.x + 12).toFixed(1)}" y="${(el.y + 22).toFixed(1)}" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="${esc(palette.textPrimary)}">${esc(el.title)}</text>`
+  );
+  parts.push(
+    `<rect x="${el.x.toFixed(1)}" y="${(el.y + titleH).toFixed(1)}" width="${el.w.toFixed(1)}" height="${headerH.toFixed(1)}" fill="${esc(accent)}" fill-opacity="0.18" />`
+  );
+
+  el.headers.forEach((h, c) => {
+    parts.push(
+      `<text x="${(el.x + c * colW + 10).toFixed(1)}" y="${(el.y + titleH + 20).toFixed(1)}" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="${esc(accent)}">${esc(h)}</text>`
+    );
+  });
+
+  el.rows.forEach((row, r) => {
+    const ry = el.y + titleH + headerH + r * rowH;
+    parts.push(
+      `<line x1="${el.x.toFixed(1)}" y1="${ry.toFixed(1)}" x2="${(el.x + el.w).toFixed(1)}" y2="${ry.toFixed(1)}" stroke="${esc(palette.surfaceBorder)}" stroke-width="1" />`
+    );
+    row.forEach((cell, c) => {
+      parts.push(
+        `<text x="${(el.x + c * colW + 10).toFixed(1)}" y="${(ry + rowH * 0.62).toFixed(1)}" font-family="system-ui, sans-serif" font-size="12" fill="${esc(palette.textPrimary)}">${esc(cell)}</text>`
+      );
+    });
+  });
+
+  return `<g>${parts.join('')}</g>`;
+}
+
+function chartToSvg(
+  el: ChartElement,
+  theme: ThemeMode,
+  palette: (typeof THEME_PALETTES)[ThemeMode]
+): string {
+  const parts: string[] = [];
+  parts.push(
+    `<rect x="${el.x.toFixed(1)}" y="${el.y.toFixed(1)}" width="${el.w.toFixed(1)}" height="${el.h.toFixed(1)}" rx="10" fill="${esc(palette.graphBg)}" stroke="${esc(palette.surfaceBorder)}" stroke-width="1.4" />`
+  );
+  parts.push(
+    `<text x="${(el.x + 14).toFixed(1)}" y="${(el.y + 22).toFixed(1)}" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="${esc(palette.textPrimary)}">${esc(el.title)}</text>`
+  );
+
+  const padX = 22;
+  const topY = el.y + 44;
+  const baseY = el.y + el.h - 32;
+  const plotW = Math.max(40, el.w - padX * 2);
+  const plotH = Math.max(40, baseY - topY);
+  const maxVal = Math.max(1, ...el.items.map((it) => Math.abs(it.value)));
+
+  parts.push(
+    `<line x1="${(el.x + padX).toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${(el.x + padX + plotW).toFixed(1)}" y2="${baseY.toFixed(1)}" stroke="${esc(palette.graphAxis)}" stroke-width="1.2" />`
+  );
+
+  const count = Math.max(1, el.items.length);
+  const slotW = plotW / count;
+  const barW = Math.max(16, Math.min(54, slotW * 0.62));
+
+  el.items.forEach((item, idx) => {
+    const bh = Math.max(4, (Math.max(0, item.value) / maxVal) * (plotH - 18));
+    const bx = el.x + padX + idx * slotW + (slotW - barW) / 2;
+    const by = baseY - bh;
+    const col = adaptColorForTheme(item.color, theme);
+    parts.push(
+      `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="${esc(col)}" />`
+    );
+    parts.push(
+      `<text x="${(bx + barW / 2).toFixed(1)}" y="${(by - 5).toFixed(1)}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" fill="${esc(palette.textPrimary)}">${esc(String(item.value))}</text>`
+    );
+    parts.push(
+      `<text x="${(bx + barW / 2).toFixed(1)}" y="${(baseY + 16).toFixed(1)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="${esc(palette.textMuted)}">${esc(item.label)}</text>`
+    );
+  });
+
+  return `<g>${parts.join('')}</g>`;
+}
+
+function codeToSvg(
+  el: CodeElement,
+  _theme: ThemeMode,
+  palette: (typeof THEME_PALETTES)[ThemeMode]
+): string {
+  const bg = palette.isLight ? '#0f172a' : palette.graphBg;
+  const lines = el.code.split('\n');
+  const lh = el.fontSize * 1.45;
+  const tspans = lines
+    .map(
+      (line, idx) =>
+        `<tspan x="${(el.x + 14).toFixed(1)}" y="${(el.y + 46 + idx * lh).toFixed(1)}">${esc(line || ' ')}</tspan>`
+    )
+    .join('');
+  return `<g><rect x="${el.x.toFixed(1)}" y="${el.y.toFixed(1)}" width="${el.w.toFixed(1)}" height="${el.h.toFixed(1)}" rx="10" fill="${esc(bg)}" stroke="${esc(palette.surfaceBorder)}" stroke-width="1.4" /><text x="${(el.x + 14).toFixed(1)}" y="${(el.y + 21).toFixed(1)}" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#94a3b8">${esc(el.title)} (${esc(el.language)})</text><text font-family="ui-monospace, monospace" font-size="${el.fontSize}" fill="#e2e8f0">${tspans}</text></g>`;
 }
 
 function graphToSvg(
@@ -316,7 +438,7 @@ export function deserializeLesson(
     if (!Array.isArray(parsed.slides) || parsed.slides.length === 0) {
       return { ok: false, error: 'Lesson must contain at least one slide.' };
     }
-    const theme: ThemeMode = parsed.theme === 'classroom' ? 'classroom' : 'chalkboard';
+    const theme: ThemeMode = isValidThemeMode(parsed.theme) ? parsed.theme : 'chalkboard';
     const slides: Slide[] = parsed.slides.map((s, idx) => ({
       id: typeof s.id === 'string' && s.id ? s.id : `slide_${idx + 1}`,
       title: typeof s.title === 'string' && s.title ? s.title : `Slide ${idx + 1}`,

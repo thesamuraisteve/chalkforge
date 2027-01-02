@@ -25,6 +25,34 @@ export function filterPoints(points: StrokePoint[], minDistance = 1.5): StrokePo
 }
 
 /**
+ * Applies optional iterative Chaikin corner smoothing based on smoothing intensity (0..100).
+ */
+export function smoothStrokePoints(points: StrokePoint[], smoothing = 60): StrokePoint[] {
+  if (points.length <= 2 || smoothing <= 5) return points.slice();
+  const passes = smoothing >= 75 ? 2 : 1;
+  const weight = Math.min(0.32, (smoothing / 100) * 0.3);
+  let cur = points.slice();
+
+  for (let pass = 0; pass < passes; pass++) {
+    const next: StrokePoint[] = [cur[0]!];
+    for (let i = 1; i < cur.length - 1; i++) {
+      const prev = cur[i - 1]!;
+      const p = cur[i]!;
+      const nxt = cur[i + 1]!;
+      next.push({
+        x: p.x * (1 - 2 * weight) + (prev.x + nxt.x) * weight,
+        y: p.y * (1 - 2 * weight) + (prev.y + nxt.y) * weight,
+        t: p.t,
+        pressure: p.pressure
+      });
+    }
+    next.push(cur[cur.length - 1]!);
+    cur = next;
+  }
+  return cur;
+}
+
+/**
  * Catmull-Rom spline interpolation between control points for silky-smooth curves.
  */
 export function catmullRomSpline(points: StrokePoint[], subdivisions = 4): StrokePoint[] {

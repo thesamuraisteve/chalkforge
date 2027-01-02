@@ -1,10 +1,14 @@
 import {
   THEME_PALETTES,
+  type AlignmentGuide,
   type BackgroundPattern,
   type BoardElement,
   type Bounds,
   type Camera,
+  type ChartElement,
+  type CodeElement,
   type ConnectorElement,
+  type FontStyleMode,
   type FormulaElement,
   type GeometryOverlayState,
   type GraphElement,
@@ -12,6 +16,7 @@ import {
   type ShapeElement,
   type StickyElement,
   type StrokeElement,
+  type TableElement,
   type TextElement,
   type ThemeMode,
   type ThemePalette
@@ -23,11 +28,12 @@ import {
   getSelectionBounds,
   type AnchorPoint
 } from './geometry.ts';
-import { catmullRomSpline, computeStrokeWidths } from './strokes.ts';
+import { catmullRomSpline, computeStrokeWidths, smoothStrokePoints } from './strokes.ts';
 import { compileExpression, findIntersections, sampleFunction } from '../math/parser.ts';
 import { renderFormulaToCanvas } from '../math/formula.ts';
 import { niceStep } from './exporter.ts';
 import { adaptColorForTheme, resolveFormulaThemeStyle } from './colors.ts';
+import { getBoardFontFamily } from '../core/workspace.ts';
 
 export interface RenderOptions {
   width: number;
@@ -41,6 +47,7 @@ export interface RenderOptions {
   hoveredId?: string | null;
   draftElement: BoardElement | null;
   marqueeBounds: Bounds | null;
+  alignmentGuides?: AlignmentGuide[];
   activeAnchor: AnchorPoint | null;
   showAllAnchors: boolean;
   laserTrail: LaserPoint[];
@@ -48,11 +55,20 @@ export interface RenderOptions {
   geometry: GeometryOverlayState;
   editingElementId: string | null;
   exportMode?: boolean;
+  gridSize?: number;
+  accentColor?: string;
+  fontStyle?: FontStyleMode;
+  strokeSmoothing?: number;
 }
 
 export function renderBoard(ctx: CanvasRenderingContext2D, opts: RenderOptions): void {
   const { width, height, dpr, theme, background, camera } = opts;
-  const palette = THEME_PALETTES[theme];
+  const basePalette = THEME_PALETTES[theme];
+  const palette: ThemePalette = opts.accentColor
+    ? { ...basePalette, selectionColor: opts.accentColor }
+    : basePalette;
+  const fontFamily = getBoardFontFamily(opts.fontStyle ?? 'sans');
+  const smoothing = opts.strokeSmoothing ?? 60;
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -61,7 +77,7 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: RenderOptions):
   ctx.fillStyle = palette.canvasBg;
   ctx.fillRect(0, 0, width, height);
 
-  drawInfiniteBackground(ctx, width, height, camera, background, palette);
+  drawInfiniteBackground(ctx, width, height, camera, background, palette, opts.gridSize ?? 32);
 
   // 2. World-space transform
   ctx.save();
@@ -76,12 +92,12 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: RenderOptions):
       }
       continue;
     }
-    drawElement(ctx, el, palette, theme, camera.zoom);
+    drawElement(ctx, el, palette, theme, camera.zoom, fontFamily, smoothing);
   }
 
   // 4. Draft element being drawn
   if (opts.draftElement) {
-    drawElement(ctx, opts.draftElement, palette, theme, camera.zoom);
+    drawElement(ctx, opts.draftElement, palette, theme, camera.zoom, fontFamily, smoothing);
   }
 
   // 5. Smart anchor hints when drawing connectors
@@ -95,12 +111,23 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: RenderOptions):
     if (hovered) {
       const hb = getElementBounds(hovered);
       ctx.save();
-      ctx.strokeStyle = palette.selectionColor;
-      ctx.globalAlpha = 0.42;
+      ctx.strokeStyle = hovered.locked ? '#f59e0b' : palette.selectionColor;
+      ctx.globalAlpha = 0.48;
       ctx.lineWidth = 1.3 / camera.zoom;
-      ctx.strokeRect(hb.x - 2 / camera.zoom, hb.y - 2 / camera.zoom, hb.w + 4 / camera.zoom, hb.h + 4 / camera.zoom);
+      if (hovered.locked) ctx.setLineDash([4 / camera.zoom, 3 / camera.zoom]);
+      ctx.strokeRect(
+        hb.x - 2 / camera.zoom,
+        hb.y - 2 / camera.zoom,
+        hb.w + 4 / camera.zoom,
+        hb.h + 4 / camera.zoom
+      );
       ctx.restore();
     }
+  }
+
+  // 5.8 Live Smart Alignment Guides (cyan)
+  if (!opts.exportMode && opts.alignmentGuides && opts.alignmentGuides.length > 0) {
+    drawAlignmentGuides(ctx, opts.alignmentGuides, palette.guideColor, camera.zoom);
   }
 
   // 6. Selection outline & handles
@@ -113,7 +140,7 @@ export function renderBoard(ctx: CanvasRenderingContext2D, opts: RenderOptions):
   if (!opts.exportMode && opts.marqueeBounds) {
     const m = opts.marqueeBounds;
     ctx.save();
-    ctx.fillStyle = theme === 'chalkboard' ? 'rgba(94, 234, 212, 0.12)' : 'rgba(37, 99, 235, 0.10)';
+    ctx.fillStyle = palette.isLight ? 'rgba(37, 99, 235, 0.11)' : 'rgba(56, 189, 248, 0.14)';
     ctx.strokeStyle = palette.selectionColor;
     ctx.lineWidth = 1.4 / camera.zoom;
     ctx.setLineDash([6 / camera.zoom, 4 / camera.zoom]);
@@ -147,7 +174,8 @@ function drawInfiniteBackground(
   height: number,
   camera: Camera,
   pattern: BackgroundPattern,
-  palette: ThemePalette
+  palette: ThemePalette,
+  gridSize = 32
 ): void {
   if (pattern === 'blank') return;
 
@@ -159,7 +187,7 @@ function drawInfiniteBackground(
   ctx.save();
 
   if (pattern === 'dots') {
-    let step = 28;
+    let step = gridSize;
     while (step * camera.zoom < 14) step *= 2;
     const startX = Math.floor(left / step) * step;
     const startY = Math.floor(top / step) * step;
@@ -176,7 +204,7 @@ function drawInfiniteBackground(
       }
     }
   } else if (pattern === 'grid') {
-    let step = 32;
+    let step = gridSize;
     while (step * camera.zoom < 14) step *= 2;
     const majorEvery = 5;
     const startX = Math.floor(left / step) * step;
@@ -276,23 +304,25 @@ export function drawElement(
   el: BoardElement,
   palette: ThemePalette,
   theme: ThemeMode,
-  zoom: number
+  zoom: number,
+  fontFamily = 'system-ui, -apple-system, Segoe UI, sans-serif',
+  smoothing = 60
 ): void {
   switch (el.type) {
     case 'stroke':
-      drawStroke(ctx, el, theme);
+      drawStroke(ctx, el, theme, smoothing);
       return;
     case 'shape':
-      drawShape(ctx, el, theme);
+      drawShape(ctx, el, theme, fontFamily);
       return;
     case 'connector':
       drawConnector(ctx, el, theme);
       return;
     case 'text':
-      drawText(ctx, el, theme);
+      drawText(ctx, el, theme, fontFamily);
       return;
     case 'sticky':
-      drawSticky(ctx, el);
+      drawSticky(ctx, el, fontFamily);
       return;
     case 'graph':
       drawGraphWidget(ctx, el, palette, theme, zoom);
@@ -300,10 +330,24 @@ export function drawElement(
     case 'formula':
       drawFormulaCard(ctx, el, theme);
       return;
+    case 'table':
+      drawTableCard(ctx, el, palette, theme, fontFamily);
+      return;
+    case 'chart':
+      drawChartCard(ctx, el, palette, theme, fontFamily);
+      return;
+    case 'code':
+      drawCodeCard(ctx, el, palette);
+      return;
   }
 }
 
-function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement, theme: ThemeMode): void {
+function drawStroke(
+  ctx: CanvasRenderingContext2D,
+  el: StrokeElement,
+  theme: ThemeMode,
+  smoothing = 60
+): void {
   if (el.points.length === 0) return;
 
   const inkColor = adaptColorForTheme(el.color, theme, el.tool === 'highlighter' ? 'highlighter' : 'ink');
@@ -311,7 +355,9 @@ function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement, theme: The
   ctx.save();
   ctx.globalAlpha = el.opacity;
 
-  const smoothed = catmullRomSpline(el.points, 3);
+  const preSmoothed = smoothing > 5 ? smoothStrokePoints(el.points, smoothing) : el.points;
+  const subdivs = smoothing >= 65 ? 4 : smoothing >= 25 ? 3 : 1;
+  const smoothed = subdivs > 1 ? catmullRomSpline(preSmoothed, subdivs) : preSmoothed;
 
   if (el.tool === 'highlighter' || smoothed.length <= 2) {
     ctx.strokeStyle = inkColor;
@@ -389,7 +435,12 @@ function drawStroke(ctx: CanvasRenderingContext2D, el: StrokeElement, theme: The
   ctx.restore();
 }
 
-function drawShape(ctx: CanvasRenderingContext2D, el: ShapeElement, theme: ThemeMode): void {
+function drawShape(
+  ctx: CanvasRenderingContext2D,
+  el: ShapeElement,
+  theme: ThemeMode,
+  fontFamily: string
+): void {
   const x = el.w >= 0 ? el.x : el.x + el.w;
   const y = el.h >= 0 ? el.y : el.y + el.h;
   const w = Math.abs(el.w);
@@ -423,7 +474,7 @@ function drawShape(ctx: CanvasRenderingContext2D, el: ShapeElement, theme: Theme
 
   if (el.label.trim()) {
     ctx.fillStyle = strokeCol;
-    ctx.font = `500 ${el.fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.font = `500 ${el.fontSize}px ${fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     wrapCenteredText(ctx, el.label, x + w / 2, y + h / 2, Math.max(40, w - 20), el.fontSize * 1.25);
@@ -469,10 +520,15 @@ function drawConnector(ctx: CanvasRenderingContext2D, el: ConnectorElement, them
   ctx.restore();
 }
 
-function drawText(ctx: CanvasRenderingContext2D, el: TextElement, theme: ThemeMode): void {
+function drawText(
+  ctx: CanvasRenderingContext2D,
+  el: TextElement,
+  theme: ThemeMode,
+  fontFamily: string
+): void {
   ctx.save();
   ctx.fillStyle = adaptColorForTheme(el.color, theme);
-  ctx.font = `600 ${el.fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+  ctx.font = `600 ${el.fontSize}px ${fontFamily}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
 
@@ -515,7 +571,7 @@ function drawStickyCardFrame(ctx: CanvasRenderingContext2D, el: StickyElement): 
   ctx.restore();
 }
 
-function drawSticky(ctx: CanvasRenderingContext2D, el: StickyElement): void {
+function drawSticky(ctx: CanvasRenderingContext2D, el: StickyElement, fontFamily: string): void {
   drawStickyCardFrame(ctx, el);
   ctx.save();
   ctx.beginPath();
@@ -523,7 +579,7 @@ function drawSticky(ctx: CanvasRenderingContext2D, el: StickyElement): void {
   ctx.clip();
 
   ctx.fillStyle = el.textColor;
-  ctx.font = `500 ${el.fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+  ctx.font = `500 ${el.fontSize}px ${fontFamily}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
 
@@ -555,10 +611,11 @@ function drawFormulaCard(
   theme: ThemeMode
 ): void {
   const style = resolveFormulaThemeStyle(el, theme);
+  const isLight = THEME_PALETTES[theme].isLight;
 
   ctx.save();
-  ctx.shadowColor = theme === 'chalkboard' ? 'rgba(0, 0, 0, 0.22)' : 'rgba(15, 23, 42, 0.08)';
-  ctx.shadowBlur = theme === 'chalkboard' ? 12 : 10;
+  ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(0, 0, 0, 0.24)';
+  ctx.shadowBlur = isLight ? 10 : 12;
   ctx.shadowOffsetY = 3;
 
   ctx.fillStyle = style.bgColor;
@@ -604,8 +661,8 @@ function drawGraphWidget(
   zoom: number
 ): void {
   ctx.save();
-  ctx.shadowColor = theme === 'chalkboard' ? 'rgba(0, 0, 0, 0.25)' : 'rgba(15, 23, 42, 0.1)';
-  ctx.shadowBlur = theme === 'chalkboard' ? 16 : 14;
+  ctx.shadowColor = palette.isLight ? 'rgba(15, 23, 42, 0.1)' : 'rgba(0, 0, 0, 0.26)';
+  ctx.shadowBlur = palette.isLight ? 14 : 16;
   ctx.shadowOffsetY = 4;
 
   ctx.fillStyle = palette.graphBg;
@@ -801,12 +858,11 @@ function drawGraphWidget(
       ctx.font = '600 10.5px ui-monospace, SFMono-Regular, monospace';
       const tw = ctx.measureText(txt).width + 12;
       const bx = ix + 8 + tw > area.x + area.w ? ix - tw - 8 : ix + 8;
-      ctx.fillStyle =
-        theme === 'chalkboard' ? 'rgba(10, 15, 20, 0.84)' : 'rgba(255, 255, 255, 0.94)';
+      ctx.fillStyle = palette.isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(10, 15, 20, 0.86)';
       ctx.beginPath();
       ctx.roundRect(bx, badgeY, tw, 17, 4);
       ctx.fill();
-      if (theme === 'classroom') {
+      if (palette.isLight) {
         ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
         ctx.lineWidth = 1;
         ctx.stroke();
@@ -883,6 +939,344 @@ function drawAnchorHints(
   ctx.restore();
 }
 
+function drawTableCard(
+  ctx: CanvasRenderingContext2D,
+  el: TableElement,
+  palette: ThemePalette,
+  theme: ThemeMode,
+  fontFamily: string
+): void {
+  const accent = adaptColorForTheme(el.accentColor, theme);
+  ctx.save();
+  ctx.shadowColor = palette.isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(0, 0, 0, 0.26)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+
+  ctx.fillStyle = palette.graphBg;
+  ctx.strokeStyle = palette.surfaceBorder;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(el.x, el.y, el.w, el.h, 12);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.roundRect(el.x, el.y, el.w, el.h, 12);
+  ctx.clip();
+
+  // Header title bar
+  const titleH = 36;
+  ctx.fillStyle = palette.textPrimary;
+  ctx.font = `700 13px ${fontFamily}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(el.title, el.x + 14, el.y + titleH / 2, el.w - 72);
+
+  ctx.fillStyle = accent;
+  ctx.font = '700 9.5px ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('TABLE', el.x + el.w - 12, el.y + titleH / 2);
+
+  const cols = Math.max(1, el.headers.length);
+  const colW = el.w / cols;
+  const headerH = 32;
+  const rowCount = Math.max(1, el.rows.length);
+  const rowH = Math.max(24, (el.h - titleH - headerH) / rowCount);
+
+  // Column header band
+  ctx.fillStyle = palette.isLight ? 'rgba(37, 99, 235, 0.08)' : 'rgba(94, 234, 212, 0.12)';
+  ctx.fillRect(el.x, el.y + titleH, el.w, headerH);
+
+  ctx.strokeStyle = palette.surfaceBorder;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(el.x, el.y + titleH);
+  ctx.lineTo(el.x + el.w, el.y + titleH);
+  ctx.moveTo(el.x, el.y + titleH + headerH);
+  ctx.lineTo(el.x + el.w, el.y + titleH + headerH);
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.font = `700 12px ${fontFamily}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  el.headers.forEach((hdr, c) => {
+    ctx.fillText(hdr, el.x + c * colW + 12, el.y + titleH + headerH / 2, colW - 20);
+  });
+
+  // Rows
+  el.rows.forEach((row, r) => {
+    const ry = el.y + titleH + headerH + r * rowH;
+    if (r % 2 === 1) {
+      ctx.fillStyle = palette.isLight ? 'rgba(15, 23, 42, 0.025)' : 'rgba(255, 255, 255, 0.03)';
+      ctx.fillRect(el.x, ry, el.w, rowH);
+    }
+    ctx.strokeStyle = palette.surfaceBorder;
+    ctx.beginPath();
+    ctx.moveTo(el.x, ry);
+    ctx.lineTo(el.x + el.w, ry);
+    ctx.stroke();
+
+    ctx.fillStyle = palette.textPrimary;
+    ctx.font = `500 12px ${fontFamily}`;
+    row.forEach((cell, c) => {
+      ctx.fillText(cell, el.x + c * colW + 12, ry + rowH / 2, colW - 20);
+    });
+  });
+
+  // Vertical column dividers
+  ctx.strokeStyle = palette.surfaceBorder;
+  for (let c = 1; c < cols; c++) {
+    const vx = el.x + c * colW;
+    ctx.beginPath();
+    ctx.moveTo(vx, el.y + titleH);
+    ctx.lineTo(vx, el.y + el.h);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawChartCard(
+  ctx: CanvasRenderingContext2D,
+  el: ChartElement,
+  palette: ThemePalette,
+  theme: ThemeMode,
+  fontFamily: string
+): void {
+  ctx.save();
+  ctx.shadowColor = palette.isLight ? 'rgba(15, 23, 42, 0.09)' : 'rgba(0, 0, 0, 0.26)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+
+  ctx.fillStyle = palette.graphBg;
+  ctx.strokeStyle = palette.surfaceBorder;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(el.x, el.y, el.w, el.h, 12);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.stroke();
+
+  // Title
+  ctx.fillStyle = palette.textPrimary;
+  ctx.font = `700 13px ${fontFamily}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(el.title, el.x + 14, el.y + 20, el.w - 76);
+
+  ctx.fillStyle = palette.textMuted;
+  ctx.font = '700 9.5px ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('CHART', el.x + el.w - 12, el.y + 20);
+
+  const padX = 24;
+  const topY = el.y + 44;
+  const baseY = el.y + el.h - 34;
+  const plotW = Math.max(40, el.w - padX * 2);
+  const plotH = Math.max(40, baseY - topY);
+  const maxVal = Math.max(1, ...el.items.map((it) => Math.abs(it.value)));
+
+  // Subtle horizontal guide lines
+  ctx.strokeStyle = palette.graphGrid;
+  ctx.lineWidth = 1;
+  for (let i = 1; i <= 3; i++) {
+    const gy = baseY - (plotH * i) / 3;
+    ctx.beginPath();
+    ctx.moveTo(el.x + padX, gy);
+    ctx.lineTo(el.x + padX + plotW, gy);
+    ctx.stroke();
+  }
+
+  // Baseline axis
+  ctx.strokeStyle = palette.graphAxis;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(el.x + padX, baseY);
+  ctx.lineTo(el.x + padX + plotW, baseY);
+  ctx.stroke();
+
+  const count = Math.max(1, el.items.length);
+  const slotW = plotW / count;
+  const barW = Math.max(14, Math.min(54, slotW * 0.62));
+
+  el.items.forEach((item, idx) => {
+    const ratio = Math.max(0, item.value) / maxVal;
+    const bh = Math.max(4, ratio * (plotH - 18));
+    const bx = el.x + padX + idx * slotW + (slotW - barW) / 2;
+    const by = baseY - bh;
+    const col = adaptColorForTheme(item.color, theme);
+
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW, bh, [5, 5, 1, 1]);
+    ctx.fill();
+
+    // Value label
+    ctx.fillStyle = palette.textPrimary;
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(String(Number(item.value.toFixed(1))), bx + barW / 2, by - 4);
+
+    // X label
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = `500 11px ${fontFamily}`;
+    ctx.textBaseline = 'top';
+    ctx.fillText(item.label, bx + barW / 2, baseY + 8, slotW - 4);
+  });
+
+  ctx.restore();
+}
+
+const CODE_KEYWORDS = new Set([
+  'def', 'return', 'if', 'else', 'elif', 'while', 'for', 'in', 'class', 'import', 'from',
+  'function', 'const', 'let', 'var', 'type', 'interface', 'number', 'string', 'boolean',
+  'void', 'async', 'await', 'true', 'false', 'null', 'undefined', 'None', 'True', 'False',
+  'and', 'or', 'not', 'int', 'float', 'struct', 'public', 'private'
+]);
+
+function drawCodeCard(
+  ctx: CanvasRenderingContext2D,
+  el: CodeElement,
+  palette: ThemePalette
+): void {
+  ctx.save();
+  ctx.shadowColor = palette.isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(0, 0, 0, 0.32)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 5;
+
+  const cardBg = palette.isLight ? '#0f172a' : '#0b1220';
+  const headerBg = palette.isLight ? '#1e293b' : '#131d31';
+  ctx.fillStyle = cardBg;
+  ctx.strokeStyle = palette.isLight ? 'rgba(15, 23, 42, 0.35)' : palette.surfaceBorder;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(el.x, el.y, el.w, el.h, 12);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.roundRect(el.x, el.y, el.w, el.h, 12);
+  ctx.clip();
+
+  // Window top bar
+  const headerH = 30;
+  ctx.fillStyle = headerBg;
+  ctx.fillRect(el.x, el.y, el.w, headerH);
+
+  // macOS-style dots
+  const dotColors = ['#f87171', '#fbbf24', '#34d399'];
+  dotColors.forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.arc(el.x + 14 + i * 13, el.y + 15, 4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 11.5px ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(el.title, el.x + 56, el.y + 15, el.w - 130);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(el.language.toUpperCase(), el.x + el.w - 12, el.y + 15);
+
+  // Syntax-highlighted code lines
+  const lines = el.code.split('\n');
+  const lh = el.fontSize * 1.48;
+  ctx.font = `500 ${el.fontSize}px ui-monospace, "Cascadia Code", SFMono-Regular, Menlo, monospace`;
+  ctx.textBaseline = 'top';
+
+  lines.forEach((line, idx) => {
+    const ly = el.y + headerH + 10 + idx * lh;
+    if (ly > el.y + el.h - 6) return;
+
+    // Line number
+    ctx.fillStyle = '#475569';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(idx + 1), el.x + 30, ly);
+
+    // Tokenize & colorize code line
+    ctx.textAlign = 'left';
+    let curX = el.x + 40;
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('//') || trimmed.startsWith('#')) {
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(line, curX, ly);
+      return;
+    }
+
+    const tokens = line.match(/"[^"]*"|'[^']*'|\b[A-Za-z_]\w*\b|\b\d+(?:\.\d+)?\b|\s+|[^\s]/g) ?? [line];
+    for (const tok of tokens) {
+      if ((tok.startsWith('"') && tok.endsWith('"')) || (tok.startsWith("'") && tok.endsWith("'"))) {
+        ctx.fillStyle = '#a3e635';
+      } else if (CODE_KEYWORDS.has(tok)) {
+        ctx.fillStyle = '#c084fc';
+      } else if (/^\d/.test(tok)) {
+        ctx.fillStyle = '#fbbf24';
+      } else if (/^[()[\]{}:,;.=+\-*/<>!]+$/.test(tok)) {
+        ctx.fillStyle = '#38bdf8';
+      } else {
+        ctx.fillStyle = '#e2e8f0';
+      }
+      ctx.fillText(tok, curX, ly);
+      curX += ctx.measureText(tok).width;
+    }
+  });
+
+  ctx.restore();
+}
+
+function drawAlignmentGuides(
+  ctx: CanvasRenderingContext2D,
+  guides: AlignmentGuide[],
+  color: string,
+  zoom: number
+): void {
+  const inv = 1 / zoom;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.4 * inv;
+  ctx.setLineDash([5 * inv, 3 * inv]);
+
+  for (const g of guides) {
+    ctx.beginPath();
+    if (g.orientation === 'vertical') {
+      ctx.moveTo(g.pos, g.from);
+      ctx.lineTo(g.pos, g.to);
+    } else {
+      ctx.moveTo(g.from, g.pos);
+      ctx.lineTo(g.to, g.pos);
+    }
+    ctx.stroke();
+
+    // Small crisp end-cap crosses
+    ctx.setLineDash([]);
+    const tick = 3.5 * inv;
+    ctx.beginPath();
+    if (g.orientation === 'vertical') {
+      ctx.moveTo(g.pos - tick, g.from);
+      ctx.lineTo(g.pos + tick, g.from);
+      ctx.moveTo(g.pos - tick, g.to);
+      ctx.lineTo(g.pos + tick, g.to);
+    } else {
+      ctx.moveTo(g.from, g.pos - tick);
+      ctx.lineTo(g.from, g.pos + tick);
+      ctx.moveTo(g.to, g.pos - tick);
+      ctx.lineTo(g.to, g.pos + tick);
+    }
+    ctx.stroke();
+    ctx.setLineDash([5 * inv, 3 * inv]);
+  }
+  ctx.restore();
+}
+
 function drawSelectionOverlay(
   ctx: CanvasRenderingContext2D,
   selected: BoardElement[],
@@ -896,37 +1290,93 @@ function drawSelectionOverlay(
 
   if (selected.length === 1) {
     const el = selected[0]!;
+    const isLocked = Boolean(el.locked);
+    const frameCol = isLocked ? '#f59e0b' : palette.selectionColor;
+    ctx.strokeStyle = frameCol;
+
     if (el.type !== 'connector') {
       const b = getElementBounds(el);
       ctx.setLineDash([5 * inv, 4 * inv]);
       ctx.strokeRect(b.x - 3 * inv, b.y - 3 * inv, b.w + 6 * inv, b.h + 6 * inv);
       ctx.setLineDash([]);
+
+      if (isLocked) {
+        drawLockBadge(ctx, b.x + b.w - 4 * inv, b.y - 12 * inv, inv);
+      }
     }
-    const handles = getResizeHandles(el);
-    const sz = 8 * inv;
-    for (const h of handles) {
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = palette.selectionColor;
-      ctx.lineWidth = 1.8 * inv;
-      if (el.type === 'connector') {
-        ctx.beginPath();
-        ctx.arc(h.x, h.y, 5.5 * inv, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        ctx.fillRect(h.x - sz / 2, h.y - sz / 2, sz, sz);
-        ctx.strokeRect(h.x - sz / 2, h.y - sz / 2, sz, sz);
+    if (!isLocked) {
+      const handles = getResizeHandles(el);
+      const sz = 8 * inv;
+      for (const h of handles) {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = palette.selectionColor;
+        ctx.lineWidth = 1.8 * inv;
+        if (el.type === 'connector') {
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, 5.5 * inv, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillRect(h.x - sz / 2, h.y - sz / 2, sz, sz);
+          ctx.strokeRect(h.x - sz / 2, h.y - sz / 2, sz, sz);
+        }
       }
     }
   } else {
+    // Subtle individual item outlines inside multi-select
+    for (const el of selected) {
+      const eb = getElementBounds(el);
+      ctx.save();
+      ctx.strokeStyle = el.locked ? '#f59e0b' : palette.selectionColor;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.1 * inv;
+      ctx.strokeRect(eb.x - 2 * inv, eb.y - 2 * inv, eb.w + 4 * inv, eb.h + 4 * inv);
+      ctx.restore();
+      if (el.locked) {
+        drawLockBadge(ctx, eb.x + eb.w - 4 * inv, eb.y - 10 * inv, inv);
+      }
+    }
+
     const b = getSelectionBounds(selected);
     if (b) {
+      ctx.strokeStyle = palette.selectionColor;
+      ctx.lineWidth = 1.6 * inv;
       ctx.setLineDash([6 * inv, 4 * inv]);
-      ctx.strokeRect(b.x - 5 * inv, b.y - 5 * inv, b.w + 10 * inv, b.h + 10 * inv);
+      ctx.strokeRect(b.x - 6 * inv, b.y - 6 * inv, b.w + 12 * inv, b.h + 12 * inv);
       ctx.setLineDash([]);
+
+      // Selection count pill
+      const pillText = `${selected.length} selected`;
+      ctx.font = `700 ${10.5 * inv}px ui-monospace, SFMono-Regular, monospace`;
+      const tw = ctx.measureText(pillText).width + 12 * inv;
+      const th = 18 * inv;
+      ctx.fillStyle = palette.selectionColor;
+      ctx.beginPath();
+      ctx.roundRect(b.x - 6 * inv, b.y - 6 * inv - th - 4 * inv, tw, th, 4 * inv);
+      ctx.fill();
+      ctx.fillStyle = '#071318';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pillText, b.x, b.y - 6 * inv - th / 2 - 4 * inv);
     }
   }
 
+  ctx.restore();
+}
+
+function drawLockBadge(ctx: CanvasRenderingContext2D, rightX: number, topY: number, inv: number): void {
+  const w = 52 * inv;
+  const h = 16 * inv;
+  ctx.save();
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.roundRect(rightX - w, topY - h / 2, w, h, 4 * inv);
+  ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 ${9.5 * inv}px ui-monospace, SFMono-Regular, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('LOCKED', rightX - w / 2, topY + 0.5 * inv);
   ctx.restore();
 }
 
@@ -1004,14 +1454,14 @@ function drawRuler(
   theme: ThemeMode,
   zoom: number
 ): void {
+  const isLight = THEME_PALETTES[theme].isLight;
   const height = 56;
   ctx.save();
   ctx.translate(ruler.x, ruler.y);
   ctx.rotate(ruler.angle);
 
-  ctx.fillStyle =
-    theme === 'chalkboard' ? 'rgba(251, 191, 36, 0.22)' : 'rgba(251, 191, 36, 0.32)';
-  ctx.strokeStyle = theme === 'chalkboard' ? 'rgba(253, 224, 71, 0.85)' : 'rgba(180, 83, 9, 0.85)';
+  ctx.fillStyle = isLight ? 'rgba(251, 191, 36, 0.32)' : 'rgba(251, 191, 36, 0.22)';
+  ctx.strokeStyle = isLight ? 'rgba(180, 83, 9, 0.85)' : 'rgba(253, 224, 71, 0.85)';
   ctx.lineWidth = 1.6 / Math.max(0.5, zoom);
 
   ctx.beginPath();
@@ -1020,7 +1470,7 @@ function drawRuler(
   ctx.stroke();
 
   // Ticks along top edge (1 unit = 20 world px)
-  const tickColor = theme === 'chalkboard' ? '#fef08a' : '#78350f';
+  const tickColor = isLight ? '#78350f' : '#fef08a';
   ctx.strokeStyle = tickColor;
   ctx.fillStyle = tickColor;
   ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
@@ -1069,15 +1519,14 @@ function drawProtractor(
   theme: ThemeMode,
   zoom: number
 ): void {
+  const isLight = THEME_PALETTES[theme].isLight;
   const r = prot.radius;
   ctx.save();
   ctx.translate(prot.x, prot.y);
   ctx.rotate(prot.angle);
 
-  ctx.fillStyle =
-    theme === 'chalkboard' ? 'rgba(56, 189, 248, 0.16)' : 'rgba(14, 165, 233, 0.2)';
-  ctx.strokeStyle =
-    theme === 'chalkboard' ? 'rgba(125, 211, 252, 0.85)' : 'rgba(3, 105, 161, 0.85)';
+  ctx.fillStyle = isLight ? 'rgba(14, 165, 233, 0.2)' : 'rgba(56, 189, 248, 0.16)';
+  ctx.strokeStyle = isLight ? 'rgba(3, 105, 161, 0.85)' : 'rgba(125, 211, 252, 0.85)';
   ctx.lineWidth = 1.6 / Math.max(0.5, zoom);
 
   // Semicircle
@@ -1093,7 +1542,7 @@ function drawProtractor(
   ctx.stroke();
 
   // Degree ticks (0 to 180)
-  const labelColor = theme === 'chalkboard' ? '#bae6fd' : '#0c4a6e';
+  const labelColor = isLight ? '#0c4a6e' : '#bae6fd';
   ctx.strokeStyle = labelColor;
   ctx.fillStyle = labelColor;
   ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';

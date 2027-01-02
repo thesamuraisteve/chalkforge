@@ -1,9 +1,13 @@
 import {
   THEME_PALETTES,
   generateId,
+  type AddonId,
+  type AlignmentGuide,
   type BackgroundPattern,
   type BoardElement,
   type Bounds,
+  type ChartElement,
+  type CodeElement,
   type ConnectorElement,
   type FormulaElement,
   type GeometryOverlayState,
@@ -16,12 +20,13 @@ import {
   type Slide,
   type StickyElement,
   type StrokeElement,
+  type TableElement,
   type TextElement,
   type ThemeMode,
-  type ToolType
+  type ToolType,
+  type WorkspaceSettings
 } from '../types.ts';
 import {
-  boundsIntersect,
   computeFitCamera,
   findNearestAnchor,
   getElementBounds,
@@ -44,6 +49,40 @@ import { getGraphPlotArea, renderBoard } from '../engine/renderer.ts';
 import { deserializeLesson, exportSlideToSvg, serializeLesson } from '../engine/exporter.ts';
 import { createBlankSlide, createSampleLesson } from '../data/sampleLesson.ts';
 import { parseExpression } from '../math/parser.ts';
+import {
+  BOARD_THEMES,
+  applyWorkspaceSettingsToDocument,
+  loadWorkspaceSettings,
+  resetWorkspaceSettings,
+  saveWorkspaceSettings
+} from '../core/workspace.ts';
+import {
+  computeAlignmentSnap,
+  reorderElementsZ,
+  selectElementsInMarquee,
+  snapPointToGrid,
+  toggleLockElements,
+  type ZOrderAction
+} from '../core/controllability.ts';
+import {
+  AddonRegistry,
+  STENCIL_PRESETS,
+  createBarChartElement,
+  createDataTableElement,
+  createFormulaStampElement,
+  createPlottedGraphFromExpression,
+  createStencilElements,
+  parseLabelValueRows,
+  parseTableRows,
+  type FormulaStamp,
+  type StencilPresetId
+} from '../core/addons.ts';
+import type { CommandItem } from '../core/commands.ts';
+import { MinimapNavigator } from '../ui/minimap.ts';
+import { CommandPaletteModal } from '../ui/commandPalette.ts';
+import { CustomizeModal } from '../ui/customizeModal.ts';
+import { AddonsDrawer } from '../ui/addonsDrawer.ts';
+import { FloatingWidgetsManager } from '../ui/floatingWidgets.ts';
 
 const STORAGE_KEY = 'chalkforge.lesson.v1';
 
@@ -73,6 +112,7 @@ const GRAPH_COLORS = ['#38bdf8', '#f472b6', '#a3e635', '#fbbf24', '#c084fc', '#f
 interface ToolMeta {
   id: ToolType;
   label: string;
+  shortLabel: string;
   key: string;
   icon: string;
   dividerAfter?: boolean;
@@ -82,24 +122,28 @@ const TOOLS: ToolMeta[] = [
   {
     id: 'select',
     label: 'Select & Move',
+    shortLabel: 'Select',
     key: 'V',
     icon: '<path d="M5 3l14 9-6 1.5L10.5 20 5 3z"/>'
   },
   {
     id: 'pen',
     label: 'Smooth Pen',
+    shortLabel: 'Pen',
     key: 'P',
     icon: '<path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>'
   },
   {
     id: 'highlighter',
     label: 'Highlighter',
+    shortLabel: 'Marker',
     key: 'H',
     icon: '<path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>'
   },
   {
     id: 'eraser',
     label: 'Stroke Eraser',
+    shortLabel: 'Eraser',
     key: 'E',
     icon: '<path d="M7 21h10"/><path d="M5.5 13.5L14 5a2.1 2.1 0 0 1 3 0l2.5 2.5a2.1 2.1 0 0 1 0 3L11 19H7l-1.5-1.5a2.1 2.1 0 0 1 0-4z"/>',
     dividerAfter: true
@@ -107,30 +151,35 @@ const TOOLS: ToolMeta[] = [
   {
     id: 'rect',
     label: 'Rectangle',
+    shortLabel: 'Rect',
     key: 'R',
     icon: '<rect x="3" y="5" width="18" height="14" rx="2"/>'
   },
   {
     id: 'ellipse',
     label: 'Circle / Ellipse',
+    shortLabel: 'Circle',
     key: 'O',
     icon: '<ellipse cx="12" cy="12" rx="9" ry="7"/>'
   },
   {
     id: 'diamond',
     label: 'Decision Diamond',
+    shortLabel: 'Diamond',
     key: 'D',
     icon: '<polygon points="12 3 21 12 12 21 3 12"/>'
   },
   {
     id: 'line',
     label: 'Line',
+    shortLabel: 'Line',
     key: 'I',
     icon: '<line x1="4" y1="20" x2="20" y2="4"/>'
   },
   {
     id: 'arrow',
     label: 'Smart Arrow',
+    shortLabel: 'Arrow',
     key: 'A',
     icon: '<line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/>',
     dividerAfter: true
@@ -138,32 +187,37 @@ const TOOLS: ToolMeta[] = [
   {
     id: 'text',
     label: 'Text Label',
+    shortLabel: 'Text',
     key: 'T',
     icon: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/>'
   },
   {
     id: 'sticky',
     label: 'Sticky Note',
+    shortLabel: 'Sticky',
     key: 'S',
     icon: '<path d="M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9l7-7V5a2 2 0 0 0-2-2z"/><polyline points="14 21 14 14 21 14"/>'
   },
   {
     id: 'graph',
     label: 'Math Function Grapher',
-    key: 'G',
+    shortLabel: 'Graph',
+    key: 'M',
     icon: '<line x1="3" y1="19" x2="21" y2="19"/><line x1="5" y1="3" x2="5" y2="21"/><path d="M6 16c2-9 5-9 7 0s5 3 7-7"/>'
   },
   {
     id: 'formula',
     label: 'Formula Card',
-    key: 'F',
+    shortLabel: 'Formula',
+    key: 'N',
     icon: '<path d="M18 4H6l6 8-6 8h12"/>',
     dividerAfter: true
   },
   {
     id: 'laser',
     label: 'Laser Pointer',
-    key: 'L',
+    shortLabel: 'Laser',
+    key: 'Q',
     icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>'
   }
 ];
@@ -177,7 +231,7 @@ type PointerMode =
   | { kind: 'draw-connector'; element: ConnectorElement }
   | { kind: 'drag-elements'; startWorld: Point; snapshots: Map<string, BoardElement>; moved: boolean }
   | { kind: 'resize'; elementId: string; handle: ResizeHandle; original: BoardElement }
-  | { kind: 'marquee'; origin: Point; current: Point }
+  | { kind: 'marquee'; origin: Point; current: Point; additive: boolean; initialSelected: Set<string> }
   | { kind: 'laser' }
   | { kind: 'drag-ruler'; offsetX: number; offsetY: number }
   | { kind: 'rotate-ruler' }
@@ -187,6 +241,8 @@ type PointerMode =
 export class ChalkForgeApp {
   private doc: LessonDocument;
   private history: HistoryStack<LessonDocument>;
+  private settings: WorkspaceSettings;
+  private addonRegistry: AddonRegistry;
   private activeTool: ToolType = 'select';
   private strokeColor = '#f8fafc';
   private fillColor = 'transparent';
@@ -199,8 +255,10 @@ export class ChalkForgeApp {
   private clipboard: BoardElement[] = [];
   private draftElement: BoardElement | null = null;
   private activeAnchor: AnchorPoint | null = null;
+  private alignmentGuides: AlignmentGuide[] = [];
   private pointerMode: PointerMode = { kind: 'idle' };
   private spacePressed = false;
+  private zenMode = false;
   private laserTrail: LaserPoint[] = [];
 
   private geometry: GeometryOverlayState = {
@@ -227,7 +285,10 @@ export class ChalkForgeApp {
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private bgSelectEl!: HTMLSelectElement;
-  private themeBtn!: HTMLButtonElement;
+  private snapBtn!: HTMLButtonElement;
+  private addonsBtn!: HTMLButtonElement;
+  private zenBtn!: HTMLButtonElement;
+  private zenPillEl!: HTMLDivElement;
   private rulerBtn!: HTMLButtonElement;
   private protractorBtn!: HTMLButtonElement;
   private toastEl!: HTMLDivElement;
@@ -236,6 +297,13 @@ export class ChalkForgeApp {
   private inlineEditor: HTMLTextAreaElement | null = null;
   private editingElementId: string | null = null;
   private stageResizeObserver: ResizeObserver | null = null;
+
+  // Modular v3 UI Controllers
+  private minimap!: MinimapNavigator;
+  private commandPalette!: CommandPaletteModal;
+  private customizeModal!: CustomizeModal;
+  private addonsDrawer!: AddonsDrawer;
+  private widgets!: FloatingWidgetsManager;
 
   private dpr = 1;
   private width = 960;
@@ -246,9 +314,12 @@ export class ChalkForgeApp {
   private toastTimeout: number | null = null;
 
   constructor(private readonly root: HTMLElement) {
+    this.settings = loadWorkspaceSettings();
+    this.addonRegistry = new AddonRegistry(this.settings.enabledAddons);
     this.doc = this.loadInitialDocument();
+    this.doc.theme = this.settings.theme;
     this.history = new HistoryStack(this.doc, 100);
-    this.strokeColor = THEME_PALETTES[this.doc.theme].defaultInk;
+    this.strokeColor = THEME_PALETTES[this.settings.theme].defaultInk;
   }
 
   private loadInitialDocument(): LessonDocument {
@@ -269,8 +340,9 @@ export class ChalkForgeApp {
   }
 
   init(): void {
-    document.documentElement.dataset.theme = this.doc.theme;
+    applyWorkspaceSettingsToDocument(this.settings);
     this.buildShell();
+    this.applyChromeSettings();
     this.resizeCanvas();
     this.fitSlideToViewport();
     this.bindEvents();
@@ -302,8 +374,8 @@ export class ChalkForgeApp {
     brand.appendChild(this.titleInputEl);
     leftGroup.appendChild(brand);
 
-    this.undoBtn = this.makeButton('↶ Undo', 'Undo (Ctrl+Z)', () => this.undo());
-    this.redoBtn = this.makeButton('↷ Redo', 'Redo (Ctrl+Y)', () => this.redo());
+    this.undoBtn = this.makeButton('↶', 'Undo (Ctrl+Z)', () => this.undo());
+    this.redoBtn = this.makeButton('↷', 'Redo (Ctrl+Y)', () => this.redo());
     leftGroup.appendChild(this.undoBtn);
     leftGroup.appendChild(this.redoBtn);
     leftGroup.appendChild(this.makeSep());
@@ -331,16 +403,35 @@ export class ChalkForgeApp {
     });
     leftGroup.appendChild(this.bgSelectEl);
 
-    this.themeBtn = this.makeButton('☀ Classroom', 'Toggle Chalkboard / Classroom Theme', () =>
-      this.toggleTheme()
+    this.snapBtn = this.makeButton('⊞ Snap', 'Toggle Snap-to-Grid (G)', () =>
+      this.toggleSnapToGrid()
     );
-    leftGroup.appendChild(this.themeBtn);
+    leftGroup.appendChild(this.snapBtn);
 
-    // Right group: STEM Geometry tools + Sample Lesson + Export + Help
+    // Right group: Command Palette + Add-Ons + Customize + Zen + Geometry + Export + Help
     const rightGroup = document.createElement('div');
     rightGroup.className = 'cf-topbar-group cf-topbar-right';
 
-    this.rulerBtn = this.makeButton('📏 Ruler', 'Toggle Interactive Ruler (1)', () => {
+    const cmdBtn = this.makeButton('⌘K', 'Command Palette (Ctrl+K)', () => this.openCommandPalette());
+    cmdBtn.classList.add('cf-cmd-trigger');
+    rightGroup.appendChild(cmdBtn);
+
+    this.addonsBtn = this.makeButton('🧩 Add-Ons', 'Modular Classroom Add-Ons & Widgets', () => {
+      this.addonsDrawer.toggle();
+      this.addonsBtn.classList.toggle('active', this.addonsDrawer.isOpen);
+    });
+    rightGroup.appendChild(this.addonsBtn);
+
+    const custBtn = this.makeButton('⚙ Customize', 'Workspace Themes & Settings', () =>
+      this.customizeModal.open()
+    );
+    rightGroup.appendChild(custBtn);
+
+    this.zenBtn = this.makeButton('⛶ Zen', 'Zen / Presenter Mode (F)', () => this.toggleZenMode());
+    rightGroup.appendChild(this.zenBtn);
+    rightGroup.appendChild(this.makeSep());
+
+    this.rulerBtn = this.makeButton('📏', 'Toggle Interactive Ruler (1)', () => {
       this.geometry.ruler.visible = !this.geometry.ruler.visible;
       if (this.geometry.ruler.visible) {
         this.spawnRulerInClearArea();
@@ -348,7 +439,7 @@ export class ChalkForgeApp {
       this.syncTopControls();
       this.markDirty();
     });
-    this.protractorBtn = this.makeButton('📐 Protractor', 'Toggle Interactive Protractor (2)', () => {
+    this.protractorBtn = this.makeButton('📐', 'Toggle Interactive Protractor (2)', () => {
       this.geometry.protractor.visible = !this.geometry.protractor.visible;
       if (this.geometry.protractor.visible) {
         this.spawnProtractorInClearArea();
@@ -360,15 +451,10 @@ export class ChalkForgeApp {
     rightGroup.appendChild(this.protractorBtn);
     rightGroup.appendChild(this.makeSep());
 
-    const sampleBtn = this.makeButton('✨ Sample Lesson', 'Load Calculus & Algorithms Demo Deck', () =>
-      this.loadSampleLesson()
-    );
-    rightGroup.appendChild(sampleBtn);
-
-    // Export dropdown
+    // Export / File dropdown
     const exportWrap = document.createElement('div');
     exportWrap.className = 'cf-dropdown';
-    const exportTrigger = this.makeButton('⬇ Export / IO', 'Export PNG, SVG, or Lesson JSON', () => {
+    const exportTrigger = this.makeButton('⬇ Export', 'Export PNG, SVG, JSON, or Demo Lesson', () => {
       const open = this.exportMenuEl.style.display === 'flex';
       this.exportMenuEl.style.display = open ? 'none' : 'flex';
     });
@@ -402,6 +488,12 @@ export class ChalkForgeApp {
         this.importJson();
       })
     );
+    this.exportMenuEl.appendChild(
+      this.makeButton('✨ Load Sample Lesson', '', () => {
+        this.exportMenuEl.style.display = 'none';
+        this.loadSampleLesson();
+      })
+    );
     const menuDiv = document.createElement('div');
     menuDiv.className = 'cf-dropdown-divider';
     this.exportMenuEl.appendChild(menuDiv);
@@ -427,7 +519,7 @@ export class ChalkForgeApp {
     this.renderToolbar();
     this.root.appendChild(this.toolbarEl);
 
-    // 3. Dedicated Bounded Canvas Stage (contains canvas, inline editor, and bottom-center toast)
+    // 3. Dedicated Bounded Canvas Stage (contains canvas, minimap, floating widgets, zen pill, inline editor, toast)
     this.stageEl = document.createElement('main');
     this.stageEl.className = 'cf-stage';
 
@@ -435,6 +527,55 @@ export class ChalkForgeApp {
     this.canvas.className = 'cf-canvas';
     this.canvas.dataset.cursor = 'default';
     this.stageEl.appendChild(this.canvas);
+
+    // Floating Zen Mode Restore Pill
+    this.zenPillEl = document.createElement('div');
+    this.zenPillEl.className = 'cf-zen-pill cf-panel';
+    this.zenPillEl.appendChild(this.makeButton('✏ Pen', 'Smooth Pen (P)', () => this.setTool('pen')));
+    this.zenPillEl.appendChild(this.makeButton('🔴 Laser', 'Laser Pointer (Q)', () => this.setTool('laser')));
+    this.zenPillEl.appendChild(this.makeButton('↶', 'Undo (Ctrl+Z)', () => this.undo()));
+    this.zenPillEl.appendChild(this.makeButton('◀', 'Previous Slide', () => this.stepSlide(-1)));
+    this.zenPillEl.appendChild(this.makeButton('▶', 'Next Slide', () => this.stepSlide(1)));
+    const exitZenBtn = this.makeButton('✕ Exit Zen (F)', 'Restore Studio Chrome (F)', () =>
+      this.toggleZenMode(false)
+    );
+    exitZenBtn.classList.add('cf-btn-primary');
+    this.zenPillEl.appendChild(exitZenBtn);
+    this.stageEl.appendChild(this.zenPillEl);
+
+    // Collapsible Bottom-Right Minimap Navigator
+    this.minimap = new MinimapNavigator((wx, wy) => {
+      const cam = this.activeSlide.camera;
+      cam.x = this.width / 2 - wx * cam.zoom;
+      cam.y = this.height / 2 - wy * cam.zoom;
+      this.markDirty();
+    });
+    this.stageEl.appendChild(this.minimap.el);
+
+    // Modular v3 Controllers
+    this.commandPalette = new CommandPaletteModal(this.root);
+    this.customizeModal = new CustomizeModal(this.root, {
+      getSettings: () => this.settings,
+      onUpdate: (patch) => this.updateWorkspaceSettings(patch),
+      onResetDefaults: () => this.handleResetWorkspaceDefaults()
+    });
+    this.widgets = new FloatingWidgetsManager(this.stageEl, {
+      onPlotExpression: (expr) => this.plotExpressionFromCalculator(expr),
+      onStampPollChart: (q, counts) => this.stampPollChartToBoard(q, counts),
+      onToast: (msg) => this.showToast(msg)
+    });
+    this.addonsDrawer = new AddonsDrawer(this.stageEl, {
+      registry: this.addonRegistry,
+      onToggleAddon: (id, enabled) => this.handleToggleAddon(id, enabled),
+      onLaunchWidget: (id) => {
+        this.widgets.toggleWidget(id);
+        this.showToast(`Launched ${this.addonRegistry.get(id)?.shortName ?? 'Widget'}`);
+      },
+      onStampFormula: (stamp) => this.stampFormulaToBoard(stamp),
+      onStampChart: (title, rows) => this.stampChartToBoard(title, rows),
+      onStampTable: (title, rows) => this.stampTableToBoard(title, rows),
+      onStampStencil: (preset) => this.stampStencilToBoard(preset)
+    });
 
     this.toastEl = document.createElement('div');
     this.toastEl.className = 'cf-toast';
@@ -531,7 +672,9 @@ export class ChalkForgeApp {
       btn.type = 'button';
       btn.className = `cf-tool-btn${this.activeTool === tool.id ? ' active' : ''}`;
       btn.title = `${tool.label} (${tool.key})`;
-      btn.innerHTML = `<svg viewBox="0 0 24 24">${tool.icon}</svg><span class="cf-tool-key">${tool.key}</span>`;
+      btn.innerHTML = this.settings.showToolLabels
+        ? `<svg viewBox="0 0 24 24">${tool.icon}</svg><span class="cf-tool-lbl">${tool.shortLabel}</span><span class="cf-tool-key">${tool.key}</span>`
+        : `<svg viewBox="0 0 24 24">${tool.icon}</svg><span class="cf-tool-key">${tool.key}</span>`;
       btn.addEventListener('click', () => this.setTool(tool.id));
       this.toolbarEl.appendChild(btn);
 
@@ -674,9 +817,41 @@ export class ChalkForgeApp {
     }
 
     if (selected.length > 1) {
+      const lockedCount = selected.filter((e) => e.locked).length;
+      const allLocked = lockedCount === selected.length;
+
       const sec = document.createElement('div');
       sec.className = 'cf-inspector-section';
-      sec.innerHTML = `<div class="cf-label"><span>Selection</span><span>${selected.length} items</span></div>`;
+      sec.innerHTML = `<div class="cf-label"><span>Group Selection</span><span>${selected.length} items</span></div>`;
+
+      const lockBtn = this.makeButton(
+        allLocked ? '🔓 Unlock All (L)' : '🔒 Lock Selected (L)',
+        'Prevent accidental drag/delete (L)',
+        () => this.toggleSelectionLock()
+      );
+      if (allLocked) lockBtn.classList.add('active');
+      sec.appendChild(lockBtn);
+
+      const zRow1 = document.createElement('div');
+      zRow1.className = 'cf-btn-row-equal';
+      zRow1.appendChild(
+        this.makeButton('‹ Backward [', 'Send Backward ([)', () => this.reorderSelectedZ('backward'))
+      );
+      zRow1.appendChild(
+        this.makeButton('› Forward ]', 'Bring Forward (])', () => this.reorderSelectedZ('forward'))
+      );
+      sec.appendChild(zRow1);
+
+      const zRow2 = document.createElement('div');
+      zRow2.className = 'cf-btn-row-equal';
+      zRow2.appendChild(
+        this.makeButton('↓ Back', 'Send to Back (Shift+[)', () => this.reorderSelectedZ('back'))
+      );
+      zRow2.appendChild(
+        this.makeButton('↑ Front', 'Bring to Front (Shift+])', () => this.reorderSelectedZ('front'))
+      );
+      sec.appendChild(zRow2);
+
       const row = document.createElement('div');
       row.className = 'cf-btn-row-equal';
       row.appendChild(this.makeButton('Duplicate', 'Ctrl+D', () => this.duplicateSelection()));
@@ -764,17 +939,17 @@ export class ChalkForgeApp {
     // Helpful contextual hint
     const hint = document.createElement('div');
     hint.style.fontSize = '11.5px';
-    hint.style.lineHeight = '1.45';
+    hint.style.lineHeight = '1.5';
     hint.style.color = 'var(--cf-muted)';
     hint.innerHTML =
-      '<strong>Tips:</strong> Hold <span class="cf-kbd">Space</span> + Drag to pan, scroll to zoom at cursor, double-click Text/Sticky/Shapes to edit.';
+      '<strong>Pro Tips:</strong> Press <span class="cf-kbd">Ctrl+K</span> for Command Palette, <span class="cf-kbd">G</span> for Snap-to-Grid, <span class="cf-kbd">F</span> for Zen Mode, or drag empty space with <span class="cf-kbd">V</span> to marquee-select.';
     this.inspectorEl.appendChild(hint);
   }
 
   private renderElementInspector(el: BoardElement): void {
     const top = document.createElement('div');
     top.className = 'cf-label';
-    top.innerHTML = `<span>${el.type.toUpperCase()}</span><span>ID ${el.id.slice(-4)}</span>`;
+    top.innerHTML = `<span>${el.type.toUpperCase()}${el.locked ? ' 🔒' : ''}</span><span>ID ${el.id.slice(-4)}</span>`;
     this.inspectorEl.appendChild(top);
 
     if (el.type === 'graph') {
@@ -791,10 +966,34 @@ export class ChalkForgeApp {
       this.renderTextInspector(el);
     } else if (el.type === 'stroke') {
       this.renderStrokeInspector(el);
+    } else if (el.type === 'table') {
+      this.renderTableInspector(el);
+    } else if (el.type === 'chart') {
+      this.renderChartInspector(el);
+    } else if (el.type === 'code') {
+      this.renderCodeInspector(el);
     }
 
     const actionsWrap = document.createElement('div');
     actionsWrap.className = 'cf-inspector-actions';
+
+    const lockBtn = this.makeButton(
+      el.locked ? '🔓 Unlock Object (L)' : '🔒 Lock Object (L)',
+      'Lock or unlock to prevent accidental movement (L)',
+      () => this.toggleSelectionLock()
+    );
+    if (el.locked) lockBtn.classList.add('active');
+    actionsWrap.appendChild(lockBtn);
+
+    const zStepRow = document.createElement('div');
+    zStepRow.className = 'cf-btn-row-equal';
+    zStepRow.appendChild(
+      this.makeButton('‹ Backward [', 'Send Backward ([)', () => this.reorderSelectedZ('backward'))
+    );
+    zStepRow.appendChild(
+      this.makeButton('› Forward ]', 'Bring Forward (])', () => this.reorderSelectedZ('forward'))
+    );
+    actionsWrap.appendChild(zStepRow);
 
     const actions = document.createElement('div');
     actions.className = 'cf-btn-row-equal';
@@ -811,6 +1010,122 @@ export class ChalkForgeApp {
     actionsWrap.appendChild(actions2);
 
     this.inspectorEl.appendChild(actionsWrap);
+  }
+
+  private renderTableInspector(el: TableElement): void {
+    const titleSec = document.createElement('div');
+    titleSec.className = 'cf-inspector-section';
+    titleSec.innerHTML = `<div class="cf-label"><span>Table Title</span></div>`;
+    const inp = document.createElement('input');
+    inp.className = 'cf-input';
+    inp.value = el.title;
+    inp.addEventListener('input', () => {
+      el.title = inp.value;
+      this.markDirty();
+    });
+    inp.addEventListener('change', () => this.commitHistory());
+    titleSec.appendChild(inp);
+    this.inspectorEl.appendChild(titleSec);
+
+    const csvSec = document.createElement('div');
+    csvSec.className = 'cf-inspector-section';
+    csvSec.innerHTML = `<div class="cf-label"><span>Table CSV Data</span></div>`;
+    const ta = document.createElement('textarea');
+    ta.className = 'cf-textarea cf-mono';
+    ta.rows = 6;
+    ta.value = [el.headers.join(', '), ...el.rows.map((r) => r.join(', '))].join('\n');
+    ta.addEventListener('input', () => {
+      const parsed = parseTableRows(ta.value);
+      el.headers = parsed.headers;
+      el.rows = parsed.rows;
+      this.markDirty();
+    });
+    ta.addEventListener('change', () => this.commitHistory());
+    csvSec.appendChild(ta);
+    this.inspectorEl.appendChild(csvSec);
+  }
+
+  private renderChartInspector(el: ChartElement): void {
+    const titleSec = document.createElement('div');
+    titleSec.className = 'cf-inspector-section';
+    titleSec.innerHTML = `<div class="cf-label"><span>Chart Title</span></div>`;
+    const inp = document.createElement('input');
+    inp.className = 'cf-input';
+    inp.value = el.title;
+    inp.addEventListener('input', () => {
+      el.title = inp.value;
+      this.markDirty();
+    });
+    inp.addEventListener('change', () => this.commitHistory());
+    titleSec.appendChild(inp);
+    this.inspectorEl.appendChild(titleSec);
+
+    const dataSec = document.createElement('div');
+    dataSec.className = 'cf-inspector-section';
+    dataSec.innerHTML = `<div class="cf-label"><span>Rows (Label, Value)</span></div>`;
+    const ta = document.createElement('textarea');
+    ta.className = 'cf-textarea cf-mono';
+    ta.rows = 5;
+    ta.value = el.items.map((it) => `${it.label}, ${it.value}`).join('\n');
+    ta.addEventListener('input', () => {
+      const parsed = parseLabelValueRows(ta.value);
+      if (parsed.length > 0) {
+        el.items = parsed;
+        this.markDirty();
+      }
+    });
+    ta.addEventListener('change', () => this.commitHistory());
+    dataSec.appendChild(ta);
+    this.inspectorEl.appendChild(dataSec);
+  }
+
+  private renderCodeInspector(el: CodeElement): void {
+    const titleSec = document.createElement('div');
+    titleSec.className = 'cf-inspector-section';
+    titleSec.innerHTML = `<div class="cf-label"><span>File Title &amp; Language</span></div>`;
+    const row = document.createElement('div');
+    row.className = 'cf-grid-2';
+    const tInp = document.createElement('input');
+    tInp.className = 'cf-input cf-mono';
+    tInp.value = el.title;
+    tInp.addEventListener('input', () => {
+      el.title = tInp.value;
+      this.markDirty();
+    });
+    tInp.addEventListener('change', () => this.commitHistory());
+
+    const lInp = document.createElement('input');
+    lInp.className = 'cf-input cf-mono';
+    lInp.value = el.language;
+    lInp.addEventListener('input', () => {
+      el.language = lInp.value;
+      this.markDirty();
+    });
+    lInp.addEventListener('change', () => this.commitHistory());
+    row.appendChild(tInp);
+    row.appendChild(lInp);
+    titleSec.appendChild(row);
+    this.inspectorEl.appendChild(titleSec);
+
+    const codeSec = document.createElement('div');
+    codeSec.className = 'cf-inspector-section';
+    codeSec.innerHTML = `<div class="cf-label"><span>Source Code</span></div>`;
+    const ta = document.createElement('textarea');
+    ta.className = 'cf-textarea cf-mono';
+    ta.rows = 8;
+    ta.value = el.code;
+    ta.addEventListener('input', () => {
+      el.code = ta.value;
+      this.markDirty();
+    });
+    ta.addEventListener('change', () => this.commitHistory());
+    codeSec.appendChild(ta);
+    this.inspectorEl.appendChild(codeSec);
+
+    this.appendRange('Font Size', el.fontSize, 10, 22, 0.5, (v) => {
+      el.fontSize = v;
+      this.markDirty();
+    }, () => this.commitHistory());
   }
 
   private renderStrokeInspector(el: StrokeElement): void {
@@ -1330,7 +1645,7 @@ export class ChalkForgeApp {
           width: this.width,
           height: this.height,
           dpr: this.dpr,
-          theme: this.doc.theme,
+          theme: this.settings.theme,
           background: slide.background,
           camera: slide.camera,
           elements: visibleElements,
@@ -1341,6 +1656,7 @@ export class ChalkForgeApp {
             this.pointerMode.kind === 'marquee'
               ? normalizeRect(this.pointerMode.origin, this.pointerMode.current)
               : null,
+          alignmentGuides: this.alignmentGuides,
           activeAnchor: this.activeAnchor,
           showAllAnchors:
             this.activeTool === 'line' ||
@@ -1349,7 +1665,20 @@ export class ChalkForgeApp {
           laserTrail: this.laserTrail,
           now,
           geometry: this.geometry,
-          editingElementId: this.editingElementId
+          editingElementId: this.editingElementId,
+          gridSize: this.settings.gridSize,
+          accentColor: this.settings.accentColor,
+          fontStyle: this.settings.fontStyle,
+          strokeSmoothing: this.settings.strokeSmoothing
+        });
+
+        this.minimap.render({
+          elements: visibleElements,
+          camera: slide.camera,
+          viewportWidth: this.width,
+          viewportHeight: this.height,
+          theme: this.settings.theme,
+          accentColor: this.settings.accentColor
         });
       }
 
@@ -1438,12 +1767,15 @@ export class ChalkForgeApp {
 
     // Shapes
     if (this.activeTool === 'rect' || this.activeTool === 'ellipse' || this.activeTool === 'diamond') {
+      const originPt = this.settings.snapToGrid
+        ? snapPointToGrid(world, this.settings.gridSize)
+        : world;
       const shape: ShapeElement = {
         id: generateId('shp'),
         type: 'shape',
         shape: this.activeTool,
-        x: world.x,
-        y: world.y,
+        x: originPt.x,
+        y: originPt.y,
         w: 1,
         h: 1,
         strokeColor: this.strokeColor,
@@ -1454,7 +1786,7 @@ export class ChalkForgeApp {
         createdAt: Date.now()
       };
       this.draftElement = shape;
-      this.pointerMode = { kind: 'draw-shape', origin: world, element: shape };
+      this.pointerMode = { kind: 'draw-shape', origin: originPt, element: shape };
       this.markDirty();
       return;
     }
@@ -1564,7 +1896,7 @@ export class ChalkForgeApp {
 
     // Math Formula Card creation
     if (this.activeTool === 'formula') {
-      const isDark = this.doc.theme === 'chalkboard';
+      const isDark = !THEME_PALETTES[this.settings.theme].isLight;
       const el: FormulaElement = {
         id: generateId('frm'),
         type: 'formula',
@@ -1587,11 +1919,11 @@ export class ChalkForgeApp {
       return;
     }
 
-    // Select mode: check resize handles on single selected element first
+    // Select mode: check resize handles on single unlocked selected element first
     if (this.selectedIds.size === 1) {
       const selId = [...this.selectedIds][0]!;
       const selEl = this.activeSlide.elements.find((x) => x.id === selId);
-      if (selEl) {
+      if (selEl && !selEl.locked) {
         const tol = 11 / this.activeSlide.camera.zoom;
         const handle = hitTestResizeHandle(selEl, world, tol);
         if (handle) {
@@ -1627,16 +1959,27 @@ export class ChalkForgeApp {
 
       const snapshots = new Map<string, BoardElement>();
       for (const el of this.activeSlide.elements) {
-        if (this.selectedIds.has(el.id)) {
+        if (this.selectedIds.has(el.id) && !el.locked) {
           snapshots.set(el.id, structuredClone(el));
         }
       }
-      this.pointerMode = { kind: 'drag-elements', startWorld: world, snapshots, moved: false };
+      if (snapshots.size > 0) {
+        this.pointerMode = { kind: 'drag-elements', startWorld: world, snapshots, moved: false };
+      } else if (hitEl.locked) {
+        this.showToast('Object is locked — press L to unlock');
+      }
       this.renderInspector();
       this.markDirty();
     } else {
+      const initialSelected = e.shiftKey ? new Set(this.selectedIds) : new Set<string>();
       if (!e.shiftKey) this.selectedIds.clear();
-      this.pointerMode = { kind: 'marquee', origin: world, current: world };
+      this.pointerMode = {
+        kind: 'marquee',
+        origin: world,
+        current: world,
+        additive: e.shiftKey,
+        initialSelected
+      };
       this.renderInspector();
       this.markDirty();
     }
@@ -1708,8 +2051,11 @@ export class ChalkForgeApp {
         return;
       }
       case 'draw-shape': {
-        let dx = world.x - this.pointerMode.origin.x;
-        let dy = world.y - this.pointerMode.origin.y;
+        const targetPt = this.settings.snapToGrid
+          ? snapPointToGrid(world, this.settings.gridSize)
+          : world;
+        let dx = targetPt.x - this.pointerMode.origin.x;
+        let dy = targetPt.y - this.pointerMode.origin.y;
         if (e.shiftKey) {
           const size = Math.max(Math.abs(dx), Math.abs(dy));
           dx = Math.sign(dx || 1) * size;
@@ -1739,13 +2085,41 @@ export class ChalkForgeApp {
       }
       case 'drag-elements': {
         const dragMode = this.pointerMode;
-        const dx = world.x - dragMode.startWorld.x;
-        const dy = world.y - dragMode.startWorld.y;
+        let dx = world.x - dragMode.startWorld.x;
+        let dy = world.y - dragMode.startWorld.y;
         if (Math.hypot(dx, dy) > 1.5) dragMode.moved = true;
+
+        const movingSnaps = Array.from(dragMode.snapshots.values());
+        const movingBounds = getSelectionBounds(movingSnaps);
+        const movingIdSet = new Set(dragMode.snapshots.keys());
+
+        if (movingBounds && !e.altKey) {
+          const candidateBounds: Bounds = {
+            x: movingBounds.x + dx,
+            y: movingBounds.y + dy,
+            w: movingBounds.w,
+            h: movingBounds.h
+          };
+          const otherBounds = this.activeSlide.elements
+            .filter((el) => !movingIdSet.has(el.id) && el.type !== 'stroke' && el.type !== 'connector')
+            .map((el) => getElementBounds(el));
+
+          const snapped = computeAlignmentSnap(candidateBounds, otherBounds, {
+            threshold: 7 / this.activeSlide.camera.zoom,
+            enableSmartGuides: this.settings.smartGuides,
+            snapToGrid: this.settings.snapToGrid,
+            gridSize: this.settings.gridSize
+          });
+          dx += snapped.dx;
+          dy += snapped.dy;
+          this.alignmentGuides = snapped.guides;
+        } else {
+          this.alignmentGuides = [];
+        }
 
         this.activeSlide.elements = this.activeSlide.elements.map((el) => {
           const snap = dragMode.snapshots.get(el.id);
-          return snap ? translateElement(snap, dx, dy, this.selectedIds) : el;
+          return snap ? translateElement(snap, dx, dy, movingIdSet) : el;
         });
         this.activeSlide.elements = syncAttachedConnectors(this.activeSlide.elements);
         this.markDirty();
@@ -1756,7 +2130,11 @@ export class ChalkForgeApp {
         const idx = this.activeSlide.elements.findIndex((x) => x.id === resizeMode.elementId);
         if (idx >= 0) {
           const target = resizeMode.original;
-          let updated = resizeElementWithHandle(target, resizeMode.handle, world);
+          const resizePt =
+            this.settings.snapToGrid && target.type !== 'connector'
+              ? snapPointToGrid(world, this.settings.gridSize)
+              : world;
+          let updated = resizeElementWithHandle(target, resizeMode.handle, resizePt);
           // Snap connector endpoints during handle drag
           if (updated.type === 'connector') {
             const snap = findNearestAnchor(
@@ -1793,12 +2171,12 @@ export class ChalkForgeApp {
       case 'marquee': {
         this.pointerMode.current = world;
         const rect = normalizeRect(this.pointerMode.origin, this.pointerMode.current);
-        this.selectedIds.clear();
-        for (const el of this.activeSlide.elements) {
-          if (boundsIntersect(rect, getElementBounds(el))) {
-            this.selectedIds.add(el.id);
-          }
-        }
+        this.selectedIds = selectElementsInMarquee(
+          this.activeSlide.elements,
+          rect,
+          this.pointerMode.initialSelected,
+          this.pointerMode.additive
+        );
         this.markDirty();
         return;
       }
@@ -1885,9 +2263,11 @@ export class ChalkForgeApp {
       this.activeAnchor = null;
       this.markDirty();
     } else if (mode.kind === 'drag-elements') {
+      this.alignmentGuides = [];
       if (mode.moved) {
         this.commitHistory();
       }
+      this.markDirty();
     } else if (mode.kind === 'resize') {
       this.activeAnchor = null;
       this.commitHistory();
@@ -1907,6 +2287,10 @@ export class ChalkForgeApp {
     for (let i = this.activeSlide.elements.length - 1; i >= 0; i--) {
       const el = this.activeSlide.elements[i]!;
       if (!hitTestElement(el, world, tol)) continue;
+      if (el.locked) {
+        this.showToast('Object is locked — press L to unlock before editing');
+        return;
+      }
 
       if (el.type === 'text' || el.type === 'sticky') {
         this.selectedIds = new Set([el.id]);
@@ -1952,14 +2336,41 @@ export class ChalkForgeApp {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
+    const ctrl = e.ctrlKey || e.metaKey;
+
+    // Global Ctrl+K Command Palette works anywhere
+    if (ctrl && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (this.commandPalette.isOpen) this.commandPalette.close();
+      else this.openCommandPalette();
+      return;
+    }
+
     const target = e.target as HTMLElement | null;
     const isInput =
       target &&
       (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
 
     if (e.key === 'Escape') {
+      if (this.commandPalette.isOpen) {
+        this.commandPalette.close();
+        return;
+      }
+      if (this.customizeModal.isOpen) {
+        this.customizeModal.close();
+        return;
+      }
       if (this.shortcutsModalEl) {
         this.toggleShortcutsModal();
+        return;
+      }
+      if (this.addonsDrawer.isOpen) {
+        this.addonsDrawer.close();
+        this.addonsBtn.classList.remove('active');
+        return;
+      }
+      if (this.zenMode) {
+        this.toggleZenMode(false);
         return;
       }
       if (this.inlineEditor) {
@@ -1974,8 +2385,6 @@ export class ChalkForgeApp {
     }
 
     if (isInput) return;
-
-    const ctrl = e.ctrlKey || e.metaKey;
 
     if (ctrl && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -2053,12 +2462,20 @@ export class ChalkForgeApp {
       this.stepSlide(1);
       return;
     }
-    if (e.key === '[') {
-      this.stepPlayback(-1);
+    if (e.key === '[' || e.key === '{') {
+      if (this.selectedIds.size > 0) {
+        this.reorderSelectedZ(e.shiftKey ? 'back' : 'backward');
+      } else {
+        this.stepPlayback(-1);
+      }
       return;
     }
-    if (e.key === ']') {
-      this.stepPlayback(1);
+    if (e.key === ']' || e.key === '}') {
+      if (this.selectedIds.size > 0) {
+        this.reorderSelectedZ(e.shiftKey ? 'front' : 'forward');
+      } else {
+        this.stepPlayback(1);
+      }
       return;
     }
     if (e.key === '1') {
@@ -2070,8 +2487,29 @@ export class ChalkForgeApp {
       return;
     }
 
-    // Tool shortcuts
+    if (ctrl || e.altKey) return;
+
     const lower = e.key.toLowerCase();
+
+    // v3 Controllability & View Shortcuts
+    if (lower === 'g') {
+      this.toggleSnapToGrid();
+      return;
+    }
+    if (lower === 'f') {
+      this.toggleZenMode();
+      return;
+    }
+    if (lower === 'l') {
+      if (this.selectedIds.size > 0) {
+        this.toggleSelectionLock();
+      } else {
+        this.showToast('Select an object first to Lock / Unlock (L)');
+      }
+      return;
+    }
+
+    // Tool shortcuts
     const map: Record<string, ToolType> = {
       v: 'select',
       p: 'pen',
@@ -2084,12 +2522,12 @@ export class ChalkForgeApp {
       a: 'arrow',
       t: 'text',
       s: 'sticky',
-      g: 'graph',
-      f: 'formula',
-      l: 'laser'
+      m: 'graph',
+      n: 'formula',
+      q: 'laser'
     };
     const nextTool = map[lower];
-    if (nextTool && !ctrl && !e.altKey) {
+    if (nextTool) {
       this.setTool(nextTool);
     }
   }
@@ -2175,11 +2613,11 @@ export class ChalkForgeApp {
       return;
     }
 
-    // Check resize handles on single selection
+    // Check resize handles on single unlocked selection
     if (this.selectedIds.size === 1) {
       const selId = [...this.selectedIds][0]!;
       const selEl = this.activeSlide.elements.find((e) => e.id === selId);
-      if (selEl) {
+      if (selEl && !selEl.locked) {
         const handle = hitTestResizeHandle(selEl, world, 11 / this.activeSlide.camera.zoom);
         if (handle) {
           this.canvas.style.cursor = cursorForHandle(handle);
@@ -2205,23 +2643,28 @@ export class ChalkForgeApp {
     this.canvas.style.cursor = found ? 'move' : '';
   }
 
-  private reorderSelectedZ(direction: 'front' | 'back'): void {
+  private reorderSelectedZ(direction: ZOrderAction): void {
     if (this.selectedIds.size === 0) return;
-    const selected: BoardElement[] = [];
-    const rest: BoardElement[] = [];
-    for (const el of this.activeSlide.elements) {
-      if (this.selectedIds.has(el.id)) selected.push(el);
-      else rest.push(el);
-    }
-    this.activeSlide.elements = direction === 'front' ? [...rest, ...selected] : [...selected, ...rest];
+    this.activeSlide.elements = reorderElementsZ(this.activeSlide.elements, this.selectedIds, direction);
     this.commitHistory();
     this.markDirty();
+  }
+
+  private toggleSelectionLock(): void {
+    if (this.selectedIds.size === 0) return;
+    const res = toggleLockElements(this.activeSlide.elements, this.selectedIds);
+    this.activeSlide.elements = res.elements;
+    this.commitHistory();
+    this.renderInspector();
+    this.markDirty();
+    this.showToast(res.locked ? '🔒 Locked selected object(s)' : '🔓 Unlocked selected object(s)');
   }
 
   private eraseAt(world: Point): boolean {
     const tol = 14 / this.activeSlide.camera.zoom;
     const before = this.activeSlide.elements.length;
     this.activeSlide.elements = this.activeSlide.elements.filter((el) => {
+      if (el.locked) return true;
       if (hitTestElement(el, world, tol)) {
         this.selectedIds.delete(el.id);
         return false;
@@ -2249,6 +2692,7 @@ export class ChalkForgeApp {
     ta.style.width = `${Math.max(150, el.w * cam.zoom)}px`;
     ta.style.height = `${Math.max(60, el.h * cam.zoom)}px`;
     ta.style.fontSize = `${Math.max(12, el.fontSize * cam.zoom)}px`;
+    ta.style.fontFamily = 'var(--cf-board-font, var(--cf-font))';
     ta.style.color =
       el.type === 'sticky' ? el.textColor : adaptColorForTheme(el.color, this.doc.theme);
     if (el.type === 'sticky') {
@@ -2379,10 +2823,30 @@ export class ChalkForgeApp {
 
   private pasteClipboard(): void {
     if (this.clipboard.length === 0) return;
+    const idMap = new Map<string, string>();
+    for (const el of this.clipboard) {
+      idMap.set(el.id, generateId(el.type.slice(0, 3)));
+    }
+    const sourceIds = new Set(this.clipboard.map((e) => e.id));
     const pasted: BoardElement[] = this.clipboard.map((el) => {
-      const shifted = translateElement(structuredClone(el), 28, 28);
-      shifted.id = generateId(el.type.slice(0, 3));
+      const shifted = translateElement(structuredClone(el), 28, 28, sourceIds);
+      shifted.id = idMap.get(el.id)!;
+      shifted.locked = false;
       shifted.createdAt = Date.now();
+      if (shifted.type === 'connector') {
+        if (shifted.startAnchor && idMap.has(shifted.startAnchor.elementId)) {
+          shifted.startAnchor = {
+            ...shifted.startAnchor,
+            elementId: idMap.get(shifted.startAnchor.elementId)!
+          };
+        }
+        if (shifted.endAnchor && idMap.has(shifted.endAnchor.elementId)) {
+          shifted.endAnchor = {
+            ...shifted.endAnchor,
+            elementId: idMap.get(shifted.endAnchor.elementId)!
+          };
+        }
+      }
       return shifted;
     });
     this.activeSlide.elements.push(...pasted);
@@ -2401,14 +2865,26 @@ export class ChalkForgeApp {
 
   private deleteSelection(): void {
     if (this.selectedIds.size === 0) return;
-    this.activeSlide.elements = this.activeSlide.elements.filter(
-      (el) => !this.selectedIds.has(el.id)
-    );
-    this.selectedIds.clear();
-    this.commitHistory();
-    this.renderInspector();
-    this.renderPlaybackBar();
-    this.markDirty();
+    let skippedLocked = 0;
+    const before = this.activeSlide.elements.length;
+    this.activeSlide.elements = this.activeSlide.elements.filter((el) => {
+      if (!this.selectedIds.has(el.id)) return true;
+      if (el.locked) {
+        skippedLocked++;
+        return true;
+      }
+      this.selectedIds.delete(el.id);
+      return false;
+    });
+    if (this.activeSlide.elements.length !== before) {
+      this.commitHistory();
+      this.renderInspector();
+      this.renderPlaybackBar();
+      this.markDirty();
+    }
+    if (skippedLocked > 0) {
+      this.showToast(`Kept ${skippedLocked} locked object(s) — press L to unlock`);
+    }
   }
 
   // Slide Deck Management
@@ -2540,23 +3016,384 @@ export class ChalkForgeApp {
     }
   }
 
-  // Theme & Sample Lesson
-  private toggleTheme(): void {
-    const next: ThemeMode = this.doc.theme === 'chalkboard' ? 'classroom' : 'chalkboard';
-    this.doc.theme = next;
-    document.documentElement.dataset.theme = next;
-    this.strokeColor = THEME_PALETTES[next].defaultInk;
-    this.commitHistory();
+  // Workspace Customisation, Zen Mode, Command Palette & Add-Ons
+  private updateWorkspaceSettings(patch: Partial<WorkspaceSettings>): void {
+    const prevTheme = this.settings.theme;
+    this.settings = { ...this.settings, ...patch };
+    this.doc.theme = this.settings.theme;
+    if (patch.theme && patch.theme !== prevTheme) {
+      this.strokeColor = THEME_PALETTES[patch.theme].defaultInk;
+    }
+    this.addonRegistry.syncState(this.settings.enabledAddons);
+    saveWorkspaceSettings(this.settings);
+    applyWorkspaceSettingsToDocument(this.settings);
+    this.applyChromeSettings();
     this.syncAllUi();
     this.markDirty();
+  }
+
+  private handleResetWorkspaceDefaults(): void {
+    this.settings = resetWorkspaceSettings();
+    this.doc.theme = this.settings.theme;
+    this.strokeColor = THEME_PALETTES[this.settings.theme].defaultInk;
+    this.addonRegistry.syncState(this.settings.enabledAddons);
+    applyWorkspaceSettingsToDocument(this.settings);
+    this.applyChromeSettings();
+    this.syncAllUi();
+    this.markDirty();
+    this.showToast('Workspace reset to defaults');
+  }
+
+  private applyChromeSettings(): void {
+    this.root.classList.toggle('cf-tool-labels', this.settings.showToolLabels);
+    this.minimap.setVisible(this.settings.showMinimap);
+    this.resizeCanvas();
+  }
+
+  private toggleSnapToGrid(): void {
+    this.updateWorkspaceSettings({ snapToGrid: !this.settings.snapToGrid });
+    this.showToast(
+      this.settings.snapToGrid
+        ? `Snap-to-Grid ON (${this.settings.gridSize}px)`
+        : 'Snap-to-Grid OFF'
+    );
+  }
+
+  private toggleZenMode(force?: boolean): void {
+    this.zenMode = force !== undefined ? force : !this.zenMode;
+    this.root.classList.toggle('cf-zen', this.zenMode);
+    if (this.zenMode && this.addonsDrawer.isOpen) {
+      this.addonsDrawer.close();
+      this.addonsBtn.classList.remove('active');
+    }
+    this.syncTopControls();
+    window.requestAnimationFrame(() => this.resizeCanvas());
+    if (this.zenMode) {
+      this.showToast('Zen Presenter Mode — press F or Esc to restore chrome');
+    }
+  }
+
+  private handleToggleAddon(id: AddonId, enabled: boolean): void {
+    if (enabled) this.addonRegistry.enable(id);
+    else {
+      this.addonRegistry.disable(id);
+      if (id === 'scientific-calculator' || id === 'classroom-timer' || id === 'live-poll') {
+        this.widgets.closeWidget(id);
+      }
+    }
+    this.updateWorkspaceSettings({ enabledAddons: this.addonRegistry.exportState() });
+  }
+
+  private getViewportWorldCenter(): Point {
+    return screenToWorld(this.width / 2, this.height / 2, this.activeSlide.camera);
+  }
+
+  private plotExpressionFromCalculator(expr: string): void {
+    const parsed = parseExpression(expr);
+    if (!parsed.ok) {
+      this.showToast(`Cannot plot: ${parsed.error}`);
+      return;
+    }
+    // If a Graph card is selected, append curve to it; otherwise spawn a fresh Graph card
+    const selectedGraph = this.activeSlide.elements.find(
+      (el): el is GraphElement => el.type === 'graph' && this.selectedIds.has(el.id)
+    );
+    if (selectedGraph) {
+      const color = GRAPH_COLORS[selectedGraph.functions.length % GRAPH_COLORS.length]!;
+      selectedGraph.functions.push({
+        id: generateId('fn'),
+        expression: expr,
+        color,
+        visible: true,
+        label: expr
+      });
+      this.commitHistory();
+      this.renderInspector();
+      this.markDirty();
+      this.showToast(`Plotted "${expr}" on selected graph`);
+      return;
+    }
+
+    const center = this.getViewportWorldCenter();
+    const graph = createPlottedGraphFromExpression(expr, center.x, center.y);
+    this.activeSlide.elements.push(graph);
+    this.selectedIds = new Set([graph.id]);
+    this.commitHistory();
+    this.setTool('select');
+    this.renderPlaybackBar();
+    this.showToast(`Plotted f(x) = ${expr} on board`);
+  }
+
+  private stampFormulaToBoard(stamp: FormulaStamp): void {
+    const center = this.getViewportWorldCenter();
+    const el = createFormulaStampElement(stamp, center.x, center.y, this.settings.theme);
+    this.activeSlide.elements.push(el);
+    this.selectedIds = new Set([el.id]);
+    this.commitHistory();
+    this.setTool('select');
+    this.renderPlaybackBar();
+    this.showToast(`Stamped "${stamp.name}" formula`);
+  }
+
+  private stampChartToBoard(title: string, rowsText: string): void {
+    const center = this.getViewportWorldCenter();
+    const el = createBarChartElement(title, rowsText, center.x, center.y, this.settings.accentColor);
+    this.activeSlide.elements.push(el);
+    this.selectedIds = new Set([el.id]);
+    this.commitHistory();
+    this.setTool('select');
+    this.renderPlaybackBar();
+    this.showToast(`Stamped "${el.title}" bar chart`);
+  }
+
+  private stampTableToBoard(title: string, rowsText: string): void {
+    const center = this.getViewportWorldCenter();
+    const el = createDataTableElement(title, rowsText, center.x, center.y, this.settings.accentColor);
+    this.activeSlide.elements.push(el);
+    this.selectedIds = new Set([el.id]);
+    this.commitHistory();
+    this.setTool('select');
+    this.renderPlaybackBar();
+    this.showToast(`Stamped "${el.title}" data table`);
+  }
+
+  private stampStencilToBoard(preset: StencilPresetId): void {
+    const center = this.getViewportWorldCenter();
+    const created = createStencilElements(preset, center.x, center.y, this.settings.theme);
+    this.activeSlide.elements.push(...created);
+    this.selectedIds = new Set(created.map((e) => e.id));
+    this.commitHistory();
+    this.setTool('select');
+    this.renderPlaybackBar();
+    const meta = STENCIL_PRESETS.find((s) => s.id === preset);
+    this.showToast(`Stamped ${meta?.name ?? preset} (${created.length} item${created.length > 1 ? 's' : ''})`);
+  }
+
+  private stampPollChartToBoard(question: string, counts: Record<'A' | 'B' | 'C' | 'D', number>): void {
+    const rows = `A, ${counts.A}\nB, ${counts.B}\nC, ${counts.C}\nD, ${counts.D}`;
+    this.stampChartToBoard(question || 'Live Class Poll Results', rows);
+  }
+
+  private openCommandPalette(): void {
+    this.commandPalette.open(this.buildCommandItems());
+  }
+
+  private buildCommandItems(): CommandItem[] {
+    const items: CommandItem[] = [];
+
+    // Tools
+    for (const tool of TOOLS) {
+      items.push({
+        id: `tool:${tool.id}`,
+        title: `Tool: ${tool.label}`,
+        category: 'Tool',
+        keywords: `${tool.id} draw`,
+        shortcut: tool.key,
+        run: () => this.setTool(tool.id)
+      });
+    }
+
+    // 5 Board Themes
+    for (const t of BOARD_THEMES) {
+      items.push({
+        id: `theme:${t.id}`,
+        title: `Theme: ${t.name}`,
+        category: 'Theme',
+        keywords: `${t.tagline} dark light color board`,
+        run: () => {
+          this.updateWorkspaceSettings({ theme: t.id, accentColor: t.defaultAccent });
+          this.showToast(`Theme switched to ${t.name}`);
+        }
+      });
+    }
+
+    // Add-On Widgets & Drawers
+    if (this.addonRegistry.isEnabled('scientific-calculator')) {
+      items.push({
+        id: 'addon:calc',
+        title: 'Launch Scientific & Graphing Calculator',
+        category: 'Add-On',
+        keywords: 'calculator math plot sin cos sqrt',
+        run: () => this.widgets.toggleWidget('scientific-calculator')
+      });
+    }
+    if (this.addonRegistry.isEnabled('classroom-timer')) {
+      items.push({
+        id: 'addon:timer',
+        title: 'Launch Classroom Timer & Stopwatch',
+        category: 'Add-On',
+        keywords: 'countdown clock drill chime',
+        run: () => this.widgets.toggleWidget('classroom-timer')
+      });
+    }
+    if (this.addonRegistry.isEnabled('live-poll')) {
+      items.push({
+        id: 'addon:poll',
+        title: 'Launch Live Class Poll / Exit Ticket',
+        category: 'Add-On',
+        keywords: 'vote quiz abcd exit ticket',
+        run: () => this.widgets.toggleWidget('live-poll')
+      });
+    }
+    items.push(
+      {
+        id: 'addon:drawer',
+        title: 'Open Modular Add-Ons Marketplace',
+        category: 'Add-On',
+        keywords: 'plugins extensions marketplace widgets',
+        run: () => {
+          this.addonsDrawer.open('marketplace');
+          this.addonsBtn.classList.add('active');
+        }
+      },
+      {
+        id: 'addon:formulas',
+        title: 'Open STEM Formula Stamp Pack',
+        category: 'Add-On',
+        keywords: 'calculus physics chemistry linear algebra statistics',
+        run: () => {
+          this.addonsDrawer.open('formulas');
+          this.addonsBtn.classList.add('active');
+        }
+      },
+      {
+        id: 'addon:charts',
+        title: 'Open Data Table & Bar Chart Builder',
+        category: 'Add-On',
+        keywords: 'csv chart table graph bar',
+        run: () => {
+          this.addonsDrawer.open('charts');
+          this.addonsBtn.classList.add('active');
+        }
+      }
+    );
+
+    // Templates & Stencils
+    for (const st of STENCIL_PRESETS) {
+      items.push({
+        id: `stencil:${st.id}`,
+        title: `Insert ${st.name}`,
+        category: 'Template',
+        keywords: `${st.badge} ${st.description}`,
+        run: () => this.stampStencilToBoard(st.id)
+      });
+    }
+
+    // View & Workspace Controls
+    items.push(
+      {
+        id: 'view:customize',
+        title: 'Open Workspace Customisation Settings',
+        category: 'View',
+        keywords: 'settings theme accent grid smoothing font',
+        run: () => this.customizeModal.open()
+      },
+      {
+        id: 'view:zen',
+        title: this.zenMode ? 'Exit Zen / Presenter Mode' : 'Enter Zen / Presenter Mode',
+        category: 'View',
+        keywords: 'fullscreen presentation hide chrome',
+        shortcut: 'F',
+        run: () => this.toggleZenMode()
+      },
+      {
+        id: 'view:snap',
+        title: this.settings.snapToGrid ? 'Disable Snap-to-Grid' : 'Enable Snap-to-Grid',
+        category: 'View',
+        keywords: 'grid align magnetic',
+        shortcut: 'G',
+        run: () => this.toggleSnapToGrid()
+      },
+      {
+        id: 'view:minimap',
+        title: this.settings.showMinimap ? 'Hide Minimap Navigator' : 'Show Minimap Navigator',
+        category: 'View',
+        keywords: 'map overview',
+        run: () => this.updateWorkspaceSettings({ showMinimap: !this.settings.showMinimap })
+      },
+      {
+        id: 'view:fit',
+        title: 'Fit Slide to Viewport',
+        category: 'View',
+        shortcut: '0',
+        run: () => this.fitSlideToViewport()
+      },
+      {
+        id: 'view:ruler',
+        title: 'Toggle Interactive Ruler',
+        category: 'View',
+        shortcut: '1',
+        run: () => this.rulerBtn.click()
+      },
+      {
+        id: 'view:protractor',
+        title: 'Toggle Interactive Protractor',
+        category: 'View',
+        shortcut: '2',
+        run: () => this.protractorBtn.click()
+      },
+      {
+        id: 'canvas:lock',
+        title: 'Lock / Unlock Selected Objects',
+        category: 'Canvas',
+        shortcut: 'L',
+        run: () => this.toggleSelectionLock()
+      },
+      {
+        id: 'canvas:fwd',
+        title: 'Bring Selected Forward (1 Layer)',
+        category: 'Canvas',
+        shortcut: ']',
+        run: () => this.reorderSelectedZ('forward')
+      },
+      {
+        id: 'canvas:bwd',
+        title: 'Send Selected Backward (1 Layer)',
+        category: 'Canvas',
+        shortcut: '[',
+        run: () => this.reorderSelectedZ('backward')
+      },
+      {
+        id: 'canvas:add-slide',
+        title: 'Add New Blank Slide',
+        category: 'Canvas',
+        run: () => this.addSlide()
+      },
+      {
+        id: 'canvas:sample',
+        title: 'Load Sample Calculus & Algorithms Lesson',
+        category: 'Canvas',
+        run: () => this.loadSampleLesson()
+      },
+      {
+        id: 'export:png',
+        title: 'Export Current Slide as 2x PNG',
+        category: 'Export',
+        run: () => this.exportPng()
+      },
+      {
+        id: 'export:svg',
+        title: 'Export Current Slide as Vector SVG',
+        category: 'Export',
+        run: () => this.exportSvg()
+      },
+      {
+        id: 'export:json',
+        title: 'Save Lesson File (.json)',
+        category: 'Export',
+        run: () => this.exportJson()
+      }
+    );
+
+    return items;
   }
 
   private loadSampleLesson(): void {
     this.stopPlaybackTimer();
     this.playbackStep = null;
     this.doc = createSampleLesson();
-    document.documentElement.dataset.theme = this.doc.theme;
-    this.strokeColor = THEME_PALETTES[this.doc.theme].defaultInk;
+    this.doc.theme = this.settings.theme;
+    this.strokeColor = THEME_PALETTES[this.settings.theme].defaultInk;
     this.selectedIds.clear();
     this.fitSlideToViewport();
     this.history.reset(this.doc);
@@ -2598,7 +3435,7 @@ export class ChalkForgeApp {
       width: outW,
       height: outH,
       dpr: scale,
-      theme: this.doc.theme,
+      theme: this.settings.theme,
       background: slide.background,
       camera: { x: -bounds.x + pad, y: -bounds.y + pad, zoom: 1 },
       elements,
@@ -2614,7 +3451,11 @@ export class ChalkForgeApp {
         protractor: { ...this.geometry.protractor, visible: false }
       },
       editingElementId: null,
-      exportMode: true
+      exportMode: true,
+      gridSize: this.settings.gridSize,
+      accentColor: this.settings.accentColor,
+      fontStyle: this.settings.fontStyle,
+      strokeSmoothing: this.settings.strokeSmoothing
     });
 
     off.toBlob((blob) => {
@@ -2647,7 +3488,7 @@ export class ChalkForgeApp {
         return;
       }
       this.doc = res.doc;
-      document.documentElement.dataset.theme = this.doc.theme;
+      this.updateWorkspaceSettings({ theme: this.doc.theme });
       this.selectedIds.clear();
       this.playbackStep = null;
       this.fitSlideToViewport();
@@ -2689,25 +3530,25 @@ export class ChalkForgeApp {
     modal.innerHTML = `
       <h2>ChalkForge Keyboard Shortcuts</h2>
       <div class="cf-shortcuts-grid">
-        <div><span class="cf-kbd">V</span> Select &amp; Move</div>
+        <div><span class="cf-kbd">Ctrl+K</span> Command Palette</div>
+        <div><span class="cf-kbd">F</span> Zen / Presenter Mode</div>
+        <div><span class="cf-kbd">G</span> Toggle Snap-to-Grid</div>
+        <div><span class="cf-kbd">L</span> Lock / Unlock Selected</div>
+        <div><span class="cf-kbd">[</span> / <span class="cf-kbd">]</span> Send Backward / Bring Forward</div>
+        <div><span class="cf-kbd">V</span> Select &amp; Marquee Box</div>
         <div><span class="cf-kbd">P</span> Smooth Ink Pen</div>
         <div><span class="cf-kbd">H</span> Highlighter</div>
         <div><span class="cf-kbd">E</span> Stroke Eraser</div>
-        <div><span class="cf-kbd">R</span> Rectangle</div>
-        <div><span class="cf-kbd">O</span> Circle / Ellipse</div>
-        <div><span class="cf-kbd">D</span> Diamond</div>
+        <div><span class="cf-kbd">R</span> / <span class="cf-kbd">O</span> / <span class="cf-kbd">D</span> Shapes</div>
         <div><span class="cf-kbd">I</span> / <span class="cf-kbd">A</span> Line / Smart Arrow</div>
-        <div><span class="cf-kbd">T</span> Text Label</div>
-        <div><span class="cf-kbd">S</span> Sticky Note</div>
-        <div><span class="cf-kbd">G</span> Math Function Grapher</div>
-        <div><span class="cf-kbd">F</span> Formula Notation Card</div>
-        <div><span class="cf-kbd">L</span> Laser Pointer</div>
+        <div><span class="cf-kbd">T</span> / <span class="cf-kbd">S</span> Text / Sticky Note</div>
+        <div><span class="cf-kbd">M</span> / <span class="cf-kbd">N</span> Math Graph / Formula</div>
+        <div><span class="cf-kbd">Q</span> Laser Pointer</div>
         <div><span class="cf-kbd">Space</span> + Drag Pan Canvas</div>
         <div><span class="cf-kbd">Ctrl+Z</span> / <span class="cf-kbd">Ctrl+Y</span> Undo / Redo</div>
         <div><span class="cf-kbd">Ctrl+C</span> / <span class="cf-kbd">V</span> / <span class="cf-kbd">D</span> Copy / Paste / Dup</div>
         <div><span class="cf-kbd">+</span> / <span class="cf-kbd">-</span> / <span class="cf-kbd">0</span> Zoom / Fit All</div>
         <div><span class="cf-kbd">PgUp</span> / <span class="cf-kbd">PgDn</span> Switch Slides</div>
-        <div><span class="cf-kbd">[</span> / <span class="cf-kbd">]</span> Step Playback Back / Fwd</div>
         <div><span class="cf-kbd">1</span> / <span class="cf-kbd">2</span> Toggle Ruler / Protractor</div>
       </div>
     `;
@@ -2734,8 +3575,9 @@ export class ChalkForgeApp {
     this.undoBtn.disabled = !this.history.canUndo;
     this.redoBtn.disabled = !this.history.canRedo;
     this.bgSelectEl.value = this.activeSlide.background;
-    this.themeBtn.textContent =
-      this.doc.theme === 'chalkboard' ? '☀ Classroom' : '🌙 Chalkboard';
+    this.snapBtn.classList.toggle('active', this.settings.snapToGrid);
+    this.zenBtn.classList.toggle('active', this.zenMode);
+    this.addonsBtn.classList.toggle('active', this.addonsDrawer.isOpen);
     this.rulerBtn.classList.toggle('active', this.geometry.ruler.visible);
     this.protractorBtn.classList.toggle('active', this.geometry.protractor.visible);
   }
@@ -2772,6 +3614,10 @@ export class ChalkForgeApp {
     window.cancelAnimationFrame(this.rafId);
     this.stopPlaybackTimer();
     this.stageResizeObserver?.disconnect();
+    this.widgets?.destroy();
+    this.commandPalette?.close();
+    this.customizeModal?.close();
+    this.addonsDrawer?.close();
     if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
   }
 }
