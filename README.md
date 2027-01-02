@@ -1,57 +1,82 @@
 # ChalkForge
 
-An infinite-canvas digital whiteboard built for math, physics, CS, and visual teaching—running directly in the browser with zero runtime dependencies.
+Interactive infinite-canvas digital whiteboard built for teachers, STEM lessons, and live diagrams.
 
-**Live demo:** https://thesamuraisteve.github.io/chalkforge/
+**[Launch Live App](https://thesamuraisteve.github.io/chalkforge/)** · [Report a Bug](https://github.com/thesamuraisteve/chalkforge/issues) · [MIT License](LICENSE) · Zero Runtime Dependencies
 
-![ChalkForge whiteboard preview](docs/preview.png)
+![ChalkForge UI Preview](docs/preview.png)
 
-## What you can do
+## Quick Start
 
-- **Write and diagram freely** — Velocity-sensitive freehand ink, highlighter, stroke eraser, sticky notes, text labels, laser pointer, and shapes (rectangles, ellipses, diamonds) with smart arrows that stay anchored when you move elements.
-- **Plot live math functions** — Drop a coordinate graph directly onto the board, plot multiple equations (`sin(x)`, `0.25*x^2 - 1`, `log2(x)`, etc.), inspect `(x, f(x))` values on hover, and highlight curve intersections automatically. Powered by a custom recursive-descent parser (no `eval()`).
-- **Render math formulas natively** — Write LaTeX-like expressions (`\frac{a}{b}`, `\sqrt{x}`, `\int_a^b`, `\sum_{i=1}^n`, Greek letters, and matrices) straight onto Canvas and SVG with no external fonts or CDN calls.
-- **Measure on the board** — Toggle an on-canvas Ruler (with straight-edge pen snapping and 15° `Shift`-rotation) and Protractor.
-- **Teach with slides & playback** — Organize multi-slide lessons, switch between Dark Chalkboard and Light Classroom themes (with automatic ink contrast adaptation) across 5 board backgrounds, and scrub step-by-step through how a slide was drawn.
-- **Export anywhere** — Save lessons as `.json`, export slides as 2x high-DPI PNG or standalone Vector SVG, or open the built-in 3-slide Calculus & Algorithms sample deck.
+Launch directly in your browser (zero install), or run locally:
 
-## Keyboard shortcuts
-
-| Key | Action | Key | Action |
-| :--- | :--- | :--- | :--- |
-| `V` | Select & move | `T` / `S` | Text / Sticky note |
-| `P` / `H` / `E` | Pen / Highlighter / Eraser | `G` / `F` | Graph widget / Formula card |
-| `R` / `O` / `D` | Rectangle / Ellipse / Diamond | `L` | Laser pointer |
-| `I` / `A` | Line / Smart arrow | `1` / `2` | Toggle Ruler / Protractor |
-| `Space + Drag` | Pan canvas | `+` / `-` / `0` | Zoom in / out / Fit slide |
-| `PageUp` / `PageDown` | Previous / next slide | `[` / `]` | Step playback back / forward |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo | `Ctrl+C` / `V` / `D` | Copy / Paste / Duplicate |
-| `Delete` | Remove selection | `?` | Shortcut reference |
-
-## Run locally
-
-Requires Node.js 20+ (used for building and tests; the built app itself is static HTML, CSS, and JS).
+- **Browser (no install):** Open **[https://thesamuraisteve.github.io/chalkforge/](https://thesamuraisteve.github.io/chalkforge/)**
+- **Run locally:**
 
 ```bash
 git clone https://github.com/thesamuraisteve/chalkforge.git
 cd chalkforge
 npm install
-
-npm run dev        # esbuild watch + local server at http://127.0.0.1:5173
-npm run typecheck  # strict TypeScript check
-npm run build      # bundle production assets/app.js
-npm test           # run Vitest unit tests
+npm run dev
 ```
 
-On Windows PowerShell, use `npm.cmd` (for example, `npm.cmd run dev`).
+<details>
+<summary><strong>Installation Help &amp; Troubleshooting (Windows, PowerShell, <code>npm.cmd</code>)</strong></summary>
 
-## Architecture & tests
+### Prerequisites
+- **Node.js 18+** (includes `npm`) — download LTS from [nodejs.org](https://nodejs.org/)
+- **Git** — download from [git-scm.com](https://git-scm.com/)
 
-- `src/app/ChalkForgeApp.ts` — Studio layout, tool state, pointer/keyboard interactions, slide deck, playback, and inspector controls.
-- `src/engine/` — High-DPI Canvas renderer (`renderer.ts`), Catmull-Rom variable-width ink (`strokes.ts`), transforms/hit-testing/fitting (`geometry.ts`), theme contrast adapter (`colors.ts`), immutable undo/redo (`history.ts`), and SVG/JSON export (`exporter.ts`).
-- `src/math/` — Sandboxed recursive-descent expression parser (`parser.ts`) and native Canvas/SVG formula typesetter (`formula.ts`).
-- `tests/` — Vitest suites covering the math parser, formula layout, ink smoothing, geometry, theme adaptation, and SVG/JSON serialization.
+### If `npm` fails on Windows PowerShell
+Windows PowerShell often blocks `npm.ps1` with:
+> `npm.ps1 cannot be loaded because running scripts is disabled on this system.`
 
-## License
+You have **three easy ways** to fix this:
+1. **Use `npm.cmd` instead of `npm`** (fastest, no system changes):
+   ```powershell
+   npm.cmd install
+   npm.cmd run build
+   npm.cmd run dev
+   ```
+2. **Or run the commands in Command Prompt (`cmd`)** or Git Bash instead of PowerShell.
+3. **Or allow local scripts for your user account** once in PowerShell, then use normal `npm`:
+   ```powershell
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   ```
 
-MIT — see [LICENSE](./LICENSE).
+### Other common issues
+- **`node` or `npm` is not recognized:** Install Node.js LTS from [nodejs.org](https://nodejs.org/) and close/reopen your terminal so `PATH` refreshes.
+- **`npm.cmd` still not found:** Add `C:\Program Files\nodejs\` to your Windows System `PATH` or run the Node.js installer's Repair option.
+- **No Node.js installed?** You do not need Node.js to use ChalkForge — just open the live link at [https://thesamuraisteve.github.io/chalkforge/](https://thesamuraisteve.github.io/chalkforge/) in any modern browser.
+
+</details>
+
+<details>
+<summary><strong>Key Features</strong></summary>
+
+- Smooth infinite canvas with pan, zoom, grid/dot/isometric/lined paper backgrounds, and dark/classroom light themes.
+- Full drawing toolkit: freehand pen, highlighter, laser pointer, shapes, connectors, sticky notes, text, and live math equation / graph plotter.
+- Multi-slide lesson deck manager, undo/redo history, layer controls, and one-click PNG/SVG/JSON export.
+- Zero external dependencies — runs completely offline in any modern browser.
+
+</details>
+
+<details>
+<summary><strong>Shortcuts & Development Scripts</strong></summary>
+
+- **Space + Drag** or Middle Mouse: Pan canvas
+- **Mouse Wheel**: Zoom in / out
+- **Ctrl+Z / Ctrl+Y**: Undo / Redo
+- **Export**: Download clean PNG, SVG, or reusable `.json` lesson board files.
+
+```bash
+npm run dev        # Run local dev server
+npm run build      # Bundle browser build
+npm test           # Run geometry and canvas state tests
+```
+
+</details>
+
+---
+
+Built by **[Steve (@thesamuraisteve)](https://github.com/thesamuraisteve)** · Copyright (c) 2026 Steve (@thesamuraisteve) · Released under the [MIT License](LICENSE).
